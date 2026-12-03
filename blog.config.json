@@ -1,6 +1,25 @@
 {
   "name": "DongpoBreeze 的博客",
   "tagline": "记录所思所做。",
-  "description": "个人文章与生活记录。",
-  "author": "DongpoBreeze"
+  "description": "关注 AI 应用、自动化工作流与效率产品实践的个人博客。",
+  "author": "DongpoBreeze",
+  "profile": {
+    "bio": "关注 AI 应用、自动化工作流与效率产品实践，记录把想法做成可用工具的完整迭代。",
+    "focus": [
+      "AI 应用",
+      "自动化工作流",
+      "效率工具"
+    ],
+    "github": "https://github.com/DongpoBreeze",
+    "email": "nica500625@gmail.com"
+  },
+  "comments": {
+    "provider": "giscus",
+    "repo": "DongpoBreeze/dongpobreeze.github.io",
+    "repoId": "R_kgDOVhRc5Q",
+    "category": "Announcements",
+    "categoryId": "DIC_kwDOVhRc5c4DMjWZ",
+    "mapping": "pathname",
+    "lang": "zh-CN"
+  }
 }

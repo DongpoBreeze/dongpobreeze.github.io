@@ -5,9 +5,13 @@
   data.tagline ||= "记录所思所做。";
   data.description ||= "个人文章与技术记录。";
   data.posts ||= [];
+  data.profile ||= {};
 
   const app = document.getElementById("app");
+  const progressBar = document.getElementById("reading-progress");
+  const backToTopBtn = document.getElementById("back-to-top");
   const $ = (selector, root = document) => root.querySelector(selector);
+
   const escapeHtml = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (char) => ({
       "&": "&amp;",
@@ -16,6 +20,48 @@
       '"': "&quot;",
       "'": "&#39;"
     })[char]);
+
+  const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const highlightText = (raw, tokens = []) => {
+    const clean = String(raw || "");
+    const uniq = [...new Set(tokens.filter(Boolean))].sort((a, b) => b.length - a.length);
+    if (!uniq.length) return escapeHtml(clean);
+    const regex = new RegExp(uniq.map(escapeRegExp).join("|"), "gi");
+    let out = "";
+    let last = 0;
+    for (const match of clean.matchAll(regex)) {
+      const idx = match.index ?? 0;
+      if (idx > last) out += escapeHtml(clean.slice(last, idx));
+      out += `<mark>${escapeHtml(match[0])}</mark>`;
+      last = idx + match[0].length;
+    }
+    if (last < clean.length) out += escapeHtml(clean.slice(last));
+    return out;
+  };
+
+  const copyText = async (text) => {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
 
   const formatDate = (date) => {
     const parsed = new Date(`${date}T00:00:00`);
@@ -76,11 +122,28 @@
   const tagUrl = (tag) => `/tags/${encodeURIComponent(data.tagRoutes?.[tag] || tag)}/`;
   const postUrl = (post) => `/posts/${encodeURIComponent(post.slug)}/`;
 
-  let cleanupArticleEffects = null;
+  const plainTextCache = new Map();
+  const getPostPlainText = (post) => {
+    if (plainTextCache.has(post.slug)) return plainTextCache.get(post.slug);
+    const tpl = document.createElement("template");
+    tpl.innerHTML = post.html || "";
+    const text = (tpl.content.textContent || "").replace(/\s+/g, " ").trim();
+    plainTextCache.set(post.slug, text);
+    return text;
+  };
+
+  let cleanupPageEffects = [];
+  const addCleanup = (fn) => {
+    if (typeof fn === "function") cleanupPageEffects.push(fn);
+  };
   const runCleanup = () => {
-    if (typeof cleanupArticleEffects === "function") {
-      cleanupArticleEffects();
-      cleanupArticleEffects = null;
+    while (cleanupPageEffects.length) {
+      const fn = cleanupPageEffects.pop();
+      try { fn(); } catch {}
+    }
+    if (progressBar) {
+      progressBar.classList.remove("is-active");
+      progressBar.style.transform = "scaleX(0)";
     }
   };
 
@@ -90,13 +153,146 @@
     return `<div class="tag-list">${shown.map((tag) => `<a class="tag-pill" href="${tagUrl(tag)}">${escapeHtml(tag)}</a>`).join("")}</div>`;
   };
 
-  const postCardMarkup = (post) => {
+  const matchExistingTag = (label) => {
+    const normalized = String(label || "").replace(/\s+/g, "").toLocaleLowerCase("zh-CN");
+    return allTags.find((tag) => tag.replace(/\s+/g, "").toLocaleLowerCase("zh-CN") === normalized) || null;
+  };
+
+  const profileCardMarkup = ({ isHome = false } = {}) => {
+    const profile = data.profile || {};
+    const bio = profile.bio || data.description;
+    const focusList = Array.isArray(profile.focus) ? profile.focus.filter(Boolean) : [];
+    const githubUrl = profile.github || "";
+    const githubHandle = githubUrl
+      ? githubUrl.replace(/\/+$/, "").split("/").pop() || data.author
+      : "";
+    const email = profile.email || "";
+    const nameTag = isHome ? "h1" : "div";
+
+    const stats = [
+      { label: "文章", value: orderedPosts.length, href: "/archive/" },
+      ...(seriesList.length ? [{ label: "系列", value: seriesList.length, href: "/#sec-series" }] : []),
+      { label: "主题", value: allTags.length, href: "/tags/" }
+    ];
+
+    return `
+      <section class="profile-card">
+        <div class="profile-head">
+          <img class="profile-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="72" height="72" />
+          <div class="profile-identity">
+            <${nameTag} class="profile-name">${escapeHtml(data.author)}</${nameTag}>
+            <p class="profile-tagline">${escapeHtml(data.tagline)}</p>
+          </div>
+        </div>
+
+        <p class="profile-bio">${escapeHtml(bio)}</p>
+
+        ${focusList.length ? `
+          <div class="profile-focus" aria-label="关注方向">
+            ${focusList.map((item) => {
+              const matched = matchExistingTag(item);
+              return matched
+                ? `<a class="focus-chip focus-chip-link" href="${tagUrl(matched)}">${escapeHtml(item)}</a>`
+                : `<span class="focus-chip">${escapeHtml(item)}</span>`;
+            }).join("")}
+          </div>` : ""}
+
+        <div class="profile-stats profile-stats-${stats.length}" aria-label="博客统计">
+          ${stats.map((item) => `
+            <a class="profile-stat" href="${item.href}">
+              <strong>${item.value}</strong>
+              <span>${escapeHtml(item.label)}</span>
+            </a>`).join("")}
+        </div>
+
+        ${(githubUrl || email) ? `
+          <div class="profile-contacts">
+            <div class="profile-block-title">联系方式</div>
+            <div class="contact-list">
+              ${githubUrl ? `
+                <a class="contact-item" href="${escapeHtml(githubUrl)}" target="_blank" rel="noopener noreferrer">
+                  <span class="contact-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"></path></svg>
+                  </span>
+                  <span class="contact-body">
+                    <span class="contact-label">GitHub</span>
+                    <span class="contact-value">@${escapeHtml(githubHandle)}</span>
+                  </span>
+                  <span class="contact-arrow" aria-hidden="true">↗</span>
+                </a>` : ""}
+              ${email ? `
+                <div class="contact-item contact-item-email">
+                  <div class="contact-email-top">
+                    <span class="contact-email-meta">
+                      <span class="contact-icon contact-icon-sm" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path></svg>
+                      </span>
+                      <span class="contact-label">Email</span>
+                    </span>
+                    <span class="contact-email-actions">
+                      <button class="contact-mini-btn" type="button" data-copy-email="${escapeHtml(email)}" aria-label="复制邮箱 ${escapeHtml(email)}" title="复制邮箱">
+                        <span data-copy-state>复制</span>
+                      </button>
+                      <a class="contact-mini-btn" href="mailto:${escapeHtml(email)}" aria-label="发送邮件给 ${escapeHtml(email)}" title="使用邮件客户端发信">发信 ↗</a>
+                    </span>
+                  </div>
+                  <button class="contact-email-address" type="button" data-copy-email="${escapeHtml(email)}" title="点击复制邮箱">${escapeHtml(email)}</button>
+                </div>` : ""}
+            </div>
+          </div>` : ""}
+
+        <div class="profile-foot">
+          <a class="profile-foot-link" href="/about/">关于我</a>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <a class="profile-foot-link" href="/feed.xml" target="_blank" rel="noopener noreferrer">RSS 订阅</a>
+        </div>
+      </section>`;
+  };
+
+  const wireProfileCard = (root = app) => {
+    for (const button of root.querySelectorAll("[data-copy-email]")) {
+      button.addEventListener("click", async () => {
+        const email = button.dataset.copyEmail;
+        const card = button.closest(".contact-item-email");
+        const badge = card?.querySelector("[data-copy-state]");
+        const ok = await copyText(email);
+        if (badge) {
+          badge.textContent = ok ? "已复制" : "失败";
+          badge.closest(".contact-mini-btn")?.classList.toggle("is-copied", ok);
+          window.setTimeout(() => {
+            badge.textContent = "复制";
+            badge.closest(".contact-mini-btn")?.classList.remove("is-copied");
+          }, 1800);
+        }
+      });
+    }
+  };
+
+  const renderShell = (mainHtml, { isHome = false } = {}) => {
+    app.innerHTML = `
+      <div class="shell-layout${isHome ? " is-home" : ""}">
+        <aside class="profile-sidebar" aria-label="个人信息与联系方式">
+          ${profileCardMarkup({ isHome })}
+        </aside>
+        <div class="shell-main">
+          ${mainHtml}
+        </div>
+      </div>`;
+    wireProfileCard(app);
+  };
+
+  const postCardMarkup = (post, { queryTokens = [], snippetHtml = "", bodyMatch = false } = {}) => {
     const sInfo = getSeriesInfo(post);
     const badge = sInfo
       ? `<span class="badge badge-series">系列 · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>`
       : post.tags?.length
         ? `<a class="badge badge-tag" href="${tagUrl(post.tags[0])}">${escapeHtml(post.tags[0])}</a>`
         : `<span class="badge badge-tag">文章</span>`;
+
+    const titleHtml = queryTokens.length ? highlightText(post.title, queryTokens) : escapeHtml(post.title);
+    const excerptMarkup = snippetHtml
+      ? `<p class="post-card-excerpt${bodyMatch ? " search-snippet" : ""}">${bodyMatch ? '<span class="snippet-badge">正文命中</span>' : ""}${snippetHtml}</p>`
+      : (post.excerpt ? `<p class="post-card-excerpt">${escapeHtml(post.excerpt)}</p>` : "");
 
     return `
       <article class="post-card">
@@ -108,8 +304,8 @@
             <span>${post.reading || 1} 分钟</span>
           </div>
         </div>
-        <h3 class="post-card-title"><a href="${postUrl(post)}">${escapeHtml(post.title)}</a></h3>
-        ${post.excerpt ? `<p class="post-card-excerpt">${escapeHtml(post.excerpt)}</p>` : ""}
+        <h3 class="post-card-title"><a href="${postUrl(post)}">${titleHtml}</a></h3>
+        ${excerptMarkup}
         <div class="post-card-foot">
           ${tagPillsMarkup(post.tags, 3)}
           <a class="read-more" href="${postUrl(post)}" aria-label="阅读《${escapeHtml(post.title)}》">阅读 <span aria-hidden="true">→</span></a>
@@ -177,25 +373,95 @@
 
   const emptyState = (message) => `<div class="empty-state"><p>${escapeHtml(message)}</p></div>`;
 
+  function wireCodeBlocks(container) {
+    for (const pre of container.querySelectorAll("pre")) {
+      const code = pre.querySelector("code");
+      const rawText = code ? code.textContent : pre.textContent;
+      const langMatch = code?.className?.match(/language-([\w+-]+)/i);
+      const lang = langMatch ? langMatch[1].toUpperCase() : "CODE";
+
+      const wrapper = document.createElement("div");
+      wrapper.className = "code-block";
+
+      const bar = document.createElement("div");
+      bar.className = "code-block-bar";
+      bar.innerHTML = `
+        <span class="code-lang">${escapeHtml(lang)}</span>
+        <button class="code-copy-btn" type="button" aria-label="复制代码">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+          <span>复制</span>
+        </button>`;
+
+      pre.parentNode.insertBefore(wrapper, pre);
+      wrapper.appendChild(bar);
+      wrapper.appendChild(pre);
+
+      const btn = bar.querySelector(".code-copy-btn");
+      btn.addEventListener("click", async () => {
+        const label = btn.querySelector("span");
+        const ok = await copyText(rawText || "");
+        label.textContent = ok ? "已复制" : "失败";
+        btn.classList.toggle("is-copied", ok);
+        window.setTimeout(() => {
+          label.textContent = "复制";
+          btn.classList.remove("is-copied");
+        }, 1800);
+      });
+    }
+  }
+
+  function wireImageLightbox(container) {
+    const images = [...container.querySelectorAll("img")];
+    if (!images.length) return;
+    let activeModal = null;
+
+    const closeModal = () => {
+      if (!activeModal) return;
+      activeModal.remove();
+      activeModal = null;
+      document.body.style.overflow = "";
+    };
+
+    const onKeydown = (event) => {
+      if (event.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", onKeydown);
+    addCleanup(() => {
+      closeModal();
+      document.removeEventListener("keydown", onKeydown);
+    });
+
+    for (const img of images) {
+      img.classList.add("zoomable-img");
+      img.setAttribute("title", img.getAttribute("title") || "点击放大查看");
+      img.addEventListener("click", () => {
+        closeModal();
+        const modal = document.createElement("div");
+        modal.className = "lightbox";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        modal.setAttribute("aria-label", img.alt ? `图片预览：${img.alt}` : "图片预览");
+        modal.innerHTML = `
+          <button class="lightbox-close" type="button" aria-label="关闭预览">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+          </button>
+          <figure class="lightbox-figure">
+            <img src="${escapeHtml(img.currentSrc || img.src)}" alt="${escapeHtml(img.alt || "")}" />
+            ${img.alt ? `<figcaption>${escapeHtml(img.alt)}</figcaption>` : ""}
+          </figure>`;
+        modal.addEventListener("click", (event) => {
+          if (event.target === modal || event.target.closest(".lightbox-close")) closeModal();
+        });
+        document.body.appendChild(modal);
+        document.body.style.overflow = "hidden";
+        activeModal = modal;
+        modal.querySelector(".lightbox-close")?.focus();
+      });
+    }
+  }
+
   function renderHome() {
-    const stats = [
-      { label: "文章", value: orderedPosts.length },
-      ...(seriesList.length ? [{ label: "系列", value: seriesList.length }] : []),
-      { label: "主题", value: allTags.length }
-    ];
-
-    app.innerHTML = `
-      <section class="hero-panel">
-        <div class="hero-copy">
-          <span class="hero-eyebrow">${escapeHtml(data.author)} · 技术与实践笔记</span>
-          <h1>${escapeHtml(data.tagline)}</h1>
-          <p>${escapeHtml(data.description)}</p>
-        </div>
-        <dl class="hero-stats" aria-label="博客统计">
-          ${stats.map((item) => `<div class="stat-item"><dt>${escapeHtml(item.label)}</dt><dd>${item.value}</dd></div>`).join("")}
-        </dl>
-      </section>
-
+    const mainHtml = `
       ${seriesList.length ? `
         <section class="home-section" aria-labelledby="sec-series">
           <div class="section-head">
@@ -216,7 +482,7 @@
           ${orderedPosts.length ? `<a class="section-link" href="/archive/">查看归档 <span aria-hidden="true">→</span></a>` : ""}
         </div>
         ${orderedPosts.length
-          ? `<div class="card-grid">${orderedPosts.slice(0, 12).map(postCardMarkup).join("")}</div>`
+          ? `<div class="card-grid">${orderedPosts.slice(0, 12).map((post) => postCardMarkup(post)).join("")}</div>`
           : emptyState("还没有发表文章，新的记录会出现在这里。")}
       </section>
 
@@ -237,11 +503,13 @@
               </a>`).join("")}
           </div>
         </section>` : ""}`;
+
+    renderShell(mainHtml, { isHome: true });
   }
 
   function renderArchive() {
     if (!orderedPosts.length) {
-      app.innerHTML = `${pageHead("按时间整理", "文章归档", "文章按发布日期整理。")}${emptyState("还没有发表文章。")}`;
+      renderShell(`${pageHead("按时间整理", "文章归档", "文章按发布日期整理。")}${emptyState("还没有发表文章。")}`);
       return;
     }
     const groups = orderedPosts.reduce((accumulator, post) => {
@@ -252,7 +520,7 @@
     }, {});
     const years = Object.keys(groups).sort((a, b) => Number(b) - Number(a));
 
-    app.innerHTML = `
+    renderShell(`
       ${pageHead("按时间整理", "文章归档", `共收录 ${orderedPosts.length} 篇文章${seriesList.length ? `，包含 ${seriesList.length} 个专题系列` : ""}。`)}
       <div class="archive-wrap">
         ${years.map((year) => `
@@ -263,11 +531,11 @@
             </div>
             <div class="archive-panel">${groups[year].map(archiveRowMarkup).join("")}</div>
           </section>`).join("")}
-      </div>`;
+      </div>`);
   }
 
   function renderTags() {
-    app.innerHTML = `
+    renderShell(`
       ${pageHead("主题索引", "按主题浏览", "从感兴趣的话题进入相关文章。")}
       <section class="content-block">
         ${allTags.length
@@ -277,57 +545,122 @@
                 <span class="topic-count">${tagCount(tag)} 篇</span>
               </a>`).join("")}</div>`
           : emptyState("暂时没有主题。")}
-      </section>`;
+      </section>`);
   }
 
   function renderTag(route) {
     const tag = Object.entries(data.tagRoutes || {}).find(([, slug]) => slug === route)?.[0] || route;
     const posts = orderedPosts.filter((post) => (post.tags || []).includes(tag));
     if (!allTags.includes(tag)) return renderNotFound();
-    app.innerHTML = `
+    renderShell(`
       <nav class="breadcrumb" aria-label="面包屑导航">
         <a href="/">首页</a><span aria-hidden="true">/</span><a href="/tags/">主题</a><span aria-hidden="true">/</span><span>${escapeHtml(tag)}</span>
       </nav>
       ${pageHead("主题专栏", `# ${tag}`, `共 ${posts.length} 篇相关文章`)}
       <section class="content-block">
-        <div class="card-grid">${posts.map(postCardMarkup).join("")}</div>
-      </section>`;
+        <div class="card-grid">${posts.map((post) => postCardMarkup(post)).join("")}</div>
+      </section>`);
+  }
+
+  function buildSearchSnippet(post, tokens) {
+    const bodyText = getPostPlainText(post);
+    const bodyLower = bodyText.toLocaleLowerCase("zh-CN");
+    let firstIdx = -1;
+    for (const token of tokens) {
+      const idx = bodyLower.indexOf(token);
+      if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) firstIdx = idx;
+    }
+    if (firstIdx !== -1) {
+      const start = Math.max(0, firstIdx - 34);
+      const end = Math.min(bodyText.length, firstIdx + 106);
+      const prefix = start > 0 ? "…" : "";
+      const suffix = end < bodyText.length ? "…" : "";
+      return {
+        bodyMatch: true,
+        snippetHtml: `${prefix}${highlightText(bodyText.slice(start, end), tokens)}${suffix}`
+      };
+    }
+    return {
+      bodyMatch: false,
+      snippetHtml: highlightText(post.excerpt || "", tokens)
+    };
   }
 
   function renderSearch() {
     const initial = new URLSearchParams(window.location.search).get("q") || "";
-    app.innerHTML = `
-      ${pageHead("站内检索", "搜索文章", "支持按标题、系列、主题与摘要即时筛选。")}
+    renderShell(`
+      ${pageHead("站内检索", "搜索文章", "支持检索标题、系列、主题以及文章正文，多个关键词用空格分隔。")}
       <section class="search-shell">
         <form class="search-form" role="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.7"></circle><path d="m16 16 4.5 4.5"></path></svg>
-          <input id="search-input" type="search" name="q" value="${escapeHtml(initial)}" placeholder="输入关键词，例如：工作流、AI应用、自动化…" autocomplete="off" aria-label="搜索文章标题、系列、主题和摘要" />
+          <input id="search-input" type="search" name="q" value="${escapeHtml(initial)}" placeholder="输入关键词搜索标题或正文，例如：工作流、台账、AI应用…" autocomplete="off" aria-label="搜索文章标题、系列、主题和正文" />
           <button class="clear-search" type="button" id="clear-search" aria-label="清除搜索" title="清除搜索" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
           </button>
         </form>
+        ${allTags.length ? `
+          <div class="search-hints" id="search-hints">
+            <span class="search-hints-label">快捷词：</span>
+            ${allTags.slice(0, 6).map((tag) => `<button class="hint-chip" type="button" data-search-term="${escapeHtml(tag)}"># ${escapeHtml(tag)}</button>`).join("")}
+          </div>` : ""}
         <p class="result-count" id="result-count" aria-live="polite"></p>
         <div id="search-results"></div>
-      </section>`;
+      </section>`);
 
     const input = $("#search-input");
     const results = $("#search-results");
     const count = $("#result-count");
     const clear = $("#clear-search");
+    const hints = $("#search-hints");
     $(".search-form").addEventListener("submit", (event) => event.preventDefault());
 
+    if (hints) {
+      hints.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-search-term]");
+        if (!btn) return;
+        input.value = btn.dataset.searchTerm;
+        input.focus();
+        update();
+      });
+    }
+
     const update = () => {
-      const query = input.value.trim().toLocaleLowerCase("zh-CN");
-      const matches = orderedPosts.filter((post) =>
-        [post.title, post.series || "", post.excerpt || "", ...(post.tags || [])]
+      const rawQuery = input.value.trim();
+      const tokens = rawQuery.toLocaleLowerCase("zh-CN").split(/\s+/).filter(Boolean);
+      const matchedEntries = [];
+
+      for (const post of orderedPosts) {
+        if (!tokens.length) {
+          matchedEntries.push({ post, score: 0, snippetHtml: "", bodyMatch: false });
+          continue;
+        }
+        const metaHaystack = [post.title, post.series || "", post.excerpt || "", ...(post.tags || [])]
           .join(" ")
-          .toLocaleLowerCase("zh-CN")
-          .includes(query)
-      );
-      count.textContent = query ? `找到 ${matches.length} 篇相关文章` : `共 ${orderedPosts.length} 篇文章`;
-      results.innerHTML = matches.length
-        ? `<div class="card-grid">${matches.map(postCardMarkup).join("")}</div>`
+          .toLocaleLowerCase("zh-CN");
+        const bodyHaystack = getPostPlainText(post).toLocaleLowerCase("zh-CN");
+        const combined = `${metaHaystack} ${bodyHaystack}`;
+
+        if (!tokens.every((token) => combined.includes(token))) continue;
+        const metaHits = tokens.filter((token) => metaHaystack.includes(token)).length;
+        const { bodyMatch, snippetHtml } = buildSearchSnippet(post, tokens);
+        matchedEntries.push({ post, score: metaHits, snippetHtml, bodyMatch: bodyMatch && metaHits < tokens.length });
+      }
+
+      if (tokens.length) {
+        matchedEntries.sort((a, b) => b.score - a.score);
+      }
+
+      count.textContent = tokens.length ? `找到 ${matchedEntries.length} 篇相关文章` : `共 ${orderedPosts.length} 篇文章`;
+      results.innerHTML = matchedEntries.length
+        ? `<div class="card-grid">${matchedEntries.map((entry) =>
+            postCardMarkup(entry.post, {
+              queryTokens: tokens,
+              snippetHtml: tokens.length ? entry.snippetHtml : "",
+              bodyMatch: entry.bodyMatch
+            })
+          ).join("")}</div>`
         : emptyState(orderedPosts.length ? "没有找到匹配的文章，可以换一个关键词试试。" : "还没有文章可以搜索。");
+
       clear.hidden = !input.value;
       const url = new URL(window.location.href);
       if (input.value) url.searchParams.set("q", input.value);
@@ -370,6 +703,40 @@
       </nav>`;
   }
 
+  const getGiscusTheme = () =>
+    document.documentElement.classList.contains("dark") ? "noborder_dark" : "noborder_light";
+
+  const syncGiscusTheme = () => {
+    const frame = document.querySelector("iframe.giscus-frame");
+    if (!frame?.contentWindow) return;
+    frame.contentWindow.postMessage(
+      { giscus: { setConfig: { theme: getGiscusTheme() } } },
+      "https://giscus.app"
+    );
+  };
+
+  function mountGiscus(slot) {
+    const cfg = data.comments;
+    if (!slot || cfg?.provider !== "giscus" || !cfg.repo || !cfg.repoId || !cfg.categoryId) return;
+    const script = document.createElement("script");
+    script.src = "https://giscus.app/client.js";
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.setAttribute("data-repo", cfg.repo);
+    script.setAttribute("data-repo-id", cfg.repoId);
+    script.setAttribute("data-category", cfg.category || "Announcements");
+    script.setAttribute("data-category-id", cfg.categoryId);
+    script.setAttribute("data-mapping", cfg.mapping || "pathname");
+    script.setAttribute("data-strict", "0");
+    script.setAttribute("data-reactions-enabled", "1");
+    script.setAttribute("data-emit-metadata", "0");
+    script.setAttribute("data-input-position", "top");
+    script.setAttribute("data-theme", getGiscusTheme());
+    script.setAttribute("data-lang", cfg.lang || "zh-CN");
+    script.setAttribute("data-loading", "lazy");
+    slot.appendChild(script);
+  }
+
   function renderArticle(post) {
     if (!post) return renderNotFound();
     const sInfo = getSeriesInfo(post);
@@ -381,6 +748,14 @@
     const nextLink = sInfo
       ? (sInfo.next ? { label: "系列下一篇 →", title: sInfo.next.title, href: postUrl(sInfo.next) } : { label: "返回首页 →", title: "浏览更多专栏与文章", href: "/" })
       : (orderedIndex >= 0 && orderedIndex < orderedPosts.length - 1 ? { label: "下一篇 →", title: orderedPosts[orderedIndex + 1].title, href: postUrl(orderedPosts[orderedIndex + 1]) } : { label: "返回首页 →", title: "浏览全部文章", href: "/" });
+
+    const hasComments = Boolean(
+      data.comments?.provider === "giscus" &&
+      data.comments.repo &&
+      data.comments.repoId &&
+      data.comments.categoryId
+    );
+    const discussionsUrl = hasComments ? `https://github.com/${data.comments.repo}/discussions` : "";
 
     const content = post.html || "";
     setPageMeta(`${post.title} | ${data.name}`, post.excerpt || data.description);
@@ -394,57 +769,72 @@
       </nav>
 
       <div class="article-layout" id="article-layout">
-        <article class="article-card">
-          <header class="article-head">
-            <div class="article-kicker-row">
-              ${sInfo ? `<span class="badge badge-series">${escapeHtml(sInfo.name)} · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>` : ""}
-              ${tagPillsMarkup(post.tags)}
-            </div>
-            <h1>${escapeHtml(post.title)}</h1>
-            ${post.excerpt ? `<p class="article-standfirst">${escapeHtml(post.excerpt)}</p>` : ""}
-            <div class="article-byline">
-              <img class="article-avatar" src="/assets/avatar.jpg" alt="" aria-hidden="true" width="28" height="28" />
-              <span class="byline-author">${escapeHtml(data.author)}</span>
-              <span class="meta-sep" aria-hidden="true">·</span>
-              <time datetime="${escapeHtml(post.date)}">${formatDate(post.date)}</time>
-              <span class="meta-sep" aria-hidden="true">·</span>
-              <span>预计阅读 ${post.reading || 1} 分钟</span>
-              <button class="copy-button" id="copy-link" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
-                <span>复制链接</span>
-              </button>
-            </div>
-          </header>
+        <div class="article-main-col">
+          <article class="article-card">
+            <header class="article-head">
+              <div class="article-kicker-row">
+                ${sInfo ? `<span class="badge badge-series">${escapeHtml(sInfo.name)} · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>` : ""}
+                ${tagPillsMarkup(post.tags)}
+              </div>
+              <h1>${escapeHtml(post.title)}</h1>
+              ${post.excerpt ? `<p class="article-standfirst">${escapeHtml(post.excerpt)}</p>` : ""}
+              <div class="article-byline">
+                <img class="article-avatar" src="/assets/avatar.jpg" alt="" aria-hidden="true" width="28" height="28" />
+                <span class="byline-author">${escapeHtml(data.author)}</span>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <time datetime="${escapeHtml(post.date)}">${formatDate(post.date)}</time>
+                <span class="meta-sep" aria-hidden="true">·</span>
+                <span>预计阅读 ${post.reading || 1} 分钟</span>
+                <button class="copy-button" id="copy-link" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+                  <span>复制链接</span>
+                </button>
+              </div>
+            </header>
 
-          ${seriesBannerMarkup(sInfo, post)}
+            ${seriesBannerMarkup(sInfo, post)}
 
-          <div id="toc-mobile-slot"></div>
+            <div id="toc-mobile-slot"></div>
 
-          <div class="article-body" id="article-body">${content}</div>
+            <div class="article-body" id="article-body">${content}</div>
 
-          ${sInfo ? `<div class="article-series-bottom">${seriesBannerMarkup(sInfo, post)}</div>` : ""}
+            ${sInfo ? `<div class="article-series-bottom">${seriesBannerMarkup(sInfo, post)}</div>` : ""}
 
-          <nav class="article-pager" aria-label="相邻文章导航">
-            <a class="pager-card" href="${prevLink.href}">
-              <span class="pager-label">${escapeHtml(prevLink.label)}</span>
-              <span class="pager-title">${escapeHtml(prevLink.title)}</span>
-            </a>
-            <a class="pager-card pager-card-next" href="${nextLink.href}">
-              <span class="pager-label">${escapeHtml(nextLink.label)}</span>
-              <span class="pager-title">${escapeHtml(nextLink.title)}</span>
-            </a>
-          </nav>
-        </article>
+            <nav class="article-pager" aria-label="相邻文章导航">
+              <a class="pager-card" href="${prevLink.href}">
+                <span class="pager-label">${escapeHtml(prevLink.label)}</span>
+                <span class="pager-title">${escapeHtml(prevLink.title)}</span>
+              </a>
+              <a class="pager-card pager-card-next" href="${nextLink.href}">
+                <span class="pager-label">${escapeHtml(nextLink.label)}</span>
+                <span class="pager-title">${escapeHtml(nextLink.title)}</span>
+              </a>
+            </nav>
+          </article>
+
+          ${hasComments ? `
+            <section class="comments-card" id="comments-section" aria-labelledby="comments-heading">
+              <div class="comments-head">
+                <div>
+                  <h2 id="comments-heading">评论与交流</h2>
+                  <p>登录 GitHub 即可留言讨论，内容同步保存在仓库 Discussions。</p>
+                </div>
+                <a class="comments-repo-link" href="${escapeHtml(discussionsUrl)}" target="_blank" rel="noopener noreferrer">全部讨论 ↗</a>
+              </div>
+              <div class="giscus-slot" id="giscus-slot"></div>
+            </section>` : ""}
+        </div>
 
         <aside class="toc-sidebar" id="toc-sidebar" aria-label="文章目录" hidden></aside>
       </div>`;
 
-    // Build table of contents automatically from h2 & h3 headings
     const bodyEl = $("#article-body");
     const headings = [...bodyEl.querySelectorAll("h2, h3")].filter((el) => el.textContent.trim());
     const layoutEl = $("#article-layout");
     const sidebarEl = $("#toc-sidebar");
     const mobileSlot = $("#toc-mobile-slot");
+
+    let tocScrollUpdater = null;
 
     if (headings.length >= 2) {
       const tocItems = headings.map((heading, idx) => {
@@ -483,7 +873,6 @@
       sidebarEl.hidden = false;
       layoutEl.classList.add("has-toc");
 
-      // Scroll-spy for desktop TOC
       const tocLinks = [...sidebarEl.querySelectorAll("a[data-toc-id]")];
       const setActive = (activeId) => {
         for (const link of tocLinks) {
@@ -494,7 +883,7 @@
         }
       };
 
-      const onScroll = () => {
+      tocScrollUpdater = () => {
         const offset = 120;
         let current = tocItems[0].id;
         for (const heading of headings) {
@@ -504,7 +893,6 @@
         setActive(current);
       };
 
-      // Collapse mobile TOC after clicking an anchor
       const mobileDetails = mobileSlot.querySelector("details");
       if (mobileDetails) {
         mobileDetails.addEventListener("click", (event) => {
@@ -513,47 +901,83 @@
       }
 
       setActive(tocItems[0].id);
-      window.addEventListener("scroll", onScroll, { passive: true });
-      cleanupArticleEffects = () => window.removeEventListener("scroll", onScroll);
     }
 
-    // Wrap tables so wide tables scroll cleanly inside the card
+    // Reading progress bar + TOC scroll-spy combined into one rAF-throttled listener
+    const updateScrollState = () => {
+      if (progressBar) {
+        const articleCard = $(".article-card");
+        const maxScroll = articleCard
+          ? Math.max(1, articleCard.offsetTop + articleCard.offsetHeight - window.innerHeight * 0.75)
+          : Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const ratio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+        progressBar.style.transform = `scaleX(${ratio})`;
+      }
+      if (tocScrollUpdater) tocScrollUpdater();
+    };
+
+    if (progressBar) progressBar.classList.add("is-active");
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        updateScrollState();
+      });
+    };
+    updateScrollState();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    addCleanup(() => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    });
+
+    // Enhance tables, code blocks, and zoomable images
     for (const table of bodyEl.querySelectorAll("table")) {
       const wrapper = document.createElement("div");
       wrapper.className = "table-wrap";
       table.parentNode.insertBefore(wrapper, table);
       wrapper.appendChild(table);
     }
+    wireCodeBlocks(bodyEl);
+    wireImageLightbox(bodyEl);
+
+    if (hasComments) {
+      mountGiscus($("#giscus-slot"));
+    }
 
     const copyBtn = $("#copy-link");
     if (copyBtn) {
       copyBtn.addEventListener("click", async (event) => {
         const label = $("span", event.currentTarget);
-        try {
-          await navigator.clipboard.writeText(window.location.href);
-          label.textContent = "已复制链接";
-        } catch {
-          label.textContent = "复制失败";
-        }
+        const ok = await copyText(window.location.href);
+        label.textContent = ok ? "已复制链接" : "复制失败";
         window.setTimeout(() => { label.textContent = "复制链接"; }, 1800);
       });
     }
   }
 
   function renderAbout() {
-    app.innerHTML = `
+    renderShell(`
       ${pageHead("关于站点", "关于我", data.description)}
-      <article class="about-card article-body">
+      <article class="about-card article-body" id="about-body">
         ${data.aboutHtml || "<p>欢迎来到我的个人技术博客。</p>"}
-      </article>`;
+      </article>`);
+    const aboutBody = $("#about-body");
+    if (aboutBody) {
+      wireCodeBlocks(aboutBody);
+      wireImageLightbox(aboutBody);
+    }
   }
 
   function renderNotFound() {
-    app.innerHTML = `
+    renderShell(`
       ${pageHead("404", "没有找到这个页面", "链接可能已调整或这篇文章暂时不存在。")}
       <div class="empty-state">
         <p><a class="section-link" href="/">返回首页 →</a></p>
-      </div>`;
+      </div>`);
   }
 
   function route(focusMain = true) {
@@ -604,9 +1028,17 @@
       event.shiftKey ||
       event.altKey ||
       link.origin !== window.location.origin ||
-      link.hash ||
       !/^\/(?:$|archive\/?$|tags(?:\/|$)|about\/?$|search\/?$|posts(?:\/|$))/.test(link.pathname)
     ) {
+      return;
+    }
+    if (link.hash) {
+      if (link.pathname === window.location.pathname) return;
+      event.preventDefault();
+      window.history.pushState({}, "", `${link.pathname}${link.search}${link.hash}`);
+      route();
+      const target = document.getElementById(link.hash.slice(1));
+      if (target) target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
       return;
     }
     event.preventDefault();
@@ -635,6 +1067,19 @@
     }
   });
 
+  // Global floating back-to-top button
+  if (backToTopBtn) {
+    const syncBackToTop = () => {
+      backToTopBtn.classList.toggle("is-visible", window.scrollY > 340);
+    };
+    syncBackToTop();
+    window.addEventListener("scroll", syncBackToTop, { passive: true });
+    backToTopBtn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    });
+  }
+
+  // Theme toggle + live Giscus theme sync
   const themeToggle = document.getElementById("theme-toggle");
   const syncThemeUI = () => {
     const isDark = document.documentElement.classList.contains("dark");
@@ -645,6 +1090,7 @@
       themeToggle.setAttribute("aria-label", label);
       themeToggle.title = label;
     }
+    syncGiscusTheme();
   };
   try {
     const savedTheme = localStorage.getItem("notes-theme");

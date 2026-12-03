@@ -236,3 +236,33 @@ test("optional series metadata is published and validated", async (t) => {
     await assert.rejects(buildSite({ rootDir: badRoot }), error);
   }
 });
+
+test("optional profile and comments config are published and validated", async (t) => {
+  const profile = {
+    bio: "个人简介",
+    focus: ["AI 应用", "自动化"],
+    github: "https://github.com/example",
+    email: "hello@example.test"
+  };
+  const comments = {
+    provider: "giscus",
+    repo: "example/blog",
+    repoId: "R_123",
+    category: "Announcements",
+    categoryId: "DIC_456"
+  };
+  const rootDir = await fixture(t, { profile, comments });
+  const site = await buildSite({ rootDir });
+  assert.deepEqual(site.profile, profile);
+  assert.deepEqual(site.comments, comments);
+
+  for (const [badConfig, error] of [
+    [{ profile: "bad" }, /profile must be an object/],
+    [{ profile: { github: "javascript:alert(1)" } }, /profile\.github must be a valid HTTP\(S\) URL/],
+    [{ profile: { focus: [""] } }, /profile\.focus must be a list/],
+    [{ comments: [] }, /comments must be an object/]
+  ]) {
+    const badRoot = await fixture(t, badConfig);
+    await assert.rejects(buildSite({ rootDir: badRoot }), error);
+  }
+});

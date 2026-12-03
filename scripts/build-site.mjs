@@ -126,6 +126,31 @@ function readConfig(raw) {
   catch { throw new Error("blog.config.json baseUrl must be an absolute HTTP(S) URL."); }
   if (!["https:", "http:"].includes(base.protocol) || base.username || base.password || base.search || base.hash || (base.pathname !== "/" && base.pathname !== "")) throw new Error("blog.config.json baseUrl must be an HTTP(S) site origin, without a path, credentials, query, or hash.");
   config.baseUrl = base.origin;
+  if (config.profile !== undefined) {
+    if (!config.profile || typeof config.profile !== "object" || Array.isArray(config.profile)) {
+      throw new Error("blog.config.json profile must be an object.");
+    }
+    if (config.profile.bio !== undefined && typeof config.profile.bio !== "string") {
+      throw new Error("blog.config.json profile.bio must be text.");
+    }
+    if (config.profile.focus !== undefined && (!Array.isArray(config.profile.focus) || config.profile.focus.some((item) => typeof item !== "string" || !item.trim()))) {
+      throw new Error("blog.config.json profile.focus must be a list of nonempty text values.");
+    }
+    if (config.profile.github !== undefined) {
+      let ghUrl;
+      try { ghUrl = new URL(config.profile.github); }
+      catch { throw new Error("blog.config.json profile.github must be a valid HTTP(S) URL."); }
+      if (!["https:", "http:"].includes(ghUrl.protocol)) {
+        throw new Error("blog.config.json profile.github must be a valid HTTP(S) URL.");
+      }
+    }
+    if (config.profile.email !== undefined && typeof config.profile.email !== "string") {
+      throw new Error("blog.config.json profile.email must be text.");
+    }
+  }
+  if (config.comments !== undefined && (!config.comments || typeof config.comments !== "object" || Array.isArray(config.comments))) {
+    throw new Error("blog.config.json comments must be an object.");
+  }
   return config;
 }
 
