@@ -14,12 +14,8 @@
     "email": "nica500625@gmail.com"
   },
   "comments": {
-    "provider": "giscus",
-    "repo": "DongpoBreeze/dongpobreeze.github.io",
-    "repoId": "R_kgDOVhRc5Q",
-    "category": "Announcements",
-    "categoryId": "DIC_kwDOVhRc5c4DMjWZ",
-    "mapping": "pathname",
+    "provider": "twikoo",
+    "envId": "https://comment.ciyuantask.com",
     "lang": "zh-CN"
   }
 }

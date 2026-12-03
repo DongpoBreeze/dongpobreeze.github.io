@@ -178,7 +178,9 @@
     return `
       <section class="profile-card">
         <div class="profile-head">
-          <img class="profile-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="72" height="72" />
+          <button class="avatar-zoom" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看头像" title="点击放大头像">
+            <img class="profile-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="72" height="72" />
+          </button>
           <div class="profile-identity">
             <${nameTag} class="profile-name">${escapeHtml(data.author)}</${nameTag}>
             <p class="profile-tagline">${escapeHtml(data.tagline)}</p>
@@ -410,53 +412,70 @@
     }
   }
 
+  let activeLightbox = null;
+  let lightboxReturnFocus = null;
+
+  const closeLightbox = () => {
+    if (!activeLightbox) return;
+    activeLightbox.remove();
+    activeLightbox = null;
+    document.body.style.overflow = "";
+    const target = lightboxReturnFocus;
+    lightboxReturnFocus = null;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  };
+
+  const openLightbox = (src, alt = "", { caption = alt, variant = "" } = {}) => {
+    closeLightbox();
+    lightboxReturnFocus = document.activeElement;
+    const modal = document.createElement("div");
+    modal.className = `lightbox${variant ? ` lightbox-${variant}` : ""}`;
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", alt ? `图片预览：${alt}` : "图片预览");
+    modal.innerHTML = `
+      <button class="lightbox-close" type="button" aria-label="关闭预览">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+      </button>
+      <figure class="lightbox-figure">
+        <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />
+        ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}
+      </figure>`;
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal || event.target.closest(".lightbox-close")) closeLightbox();
+    });
+    modal.addEventListener("keydown", (event) => {
+      // Keep keyboard focus inside the dialog: the close button is its only control.
+      if (event.key === "Tab") {
+        event.preventDefault();
+        modal.querySelector(".lightbox-close")?.focus();
+      }
+    });
+    document.body.appendChild(modal);
+    document.body.style.overflow = "hidden";
+    activeLightbox = modal;
+    modal.querySelector(".lightbox-close")?.focus();
+  };
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeLightbox) closeLightbox();
+  });
+
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest?.("[data-zoom-src]");
+    if (!trigger) return;
+    event.preventDefault();
+    openLightbox(trigger.dataset.zoomSrc, trigger.dataset.zoomAlt || "", { caption: data.author, variant: "avatar" });
+  });
+
   function wireImageLightbox(container) {
     const images = [...container.querySelectorAll("img")];
     if (!images.length) return;
-    let activeModal = null;
-
-    const closeModal = () => {
-      if (!activeModal) return;
-      activeModal.remove();
-      activeModal = null;
-      document.body.style.overflow = "";
-    };
-
-    const onKeydown = (event) => {
-      if (event.key === "Escape") closeModal();
-    };
-    document.addEventListener("keydown", onKeydown);
-    addCleanup(() => {
-      closeModal();
-      document.removeEventListener("keydown", onKeydown);
-    });
-
+    addCleanup(closeLightbox);
     for (const img of images) {
       img.classList.add("zoomable-img");
       img.setAttribute("title", img.getAttribute("title") || "点击放大查看");
-      img.addEventListener("click", () => {
-        closeModal();
-        const modal = document.createElement("div");
-        modal.className = "lightbox";
-        modal.setAttribute("role", "dialog");
-        modal.setAttribute("aria-modal", "true");
-        modal.setAttribute("aria-label", img.alt ? `图片预览：${img.alt}` : "图片预览");
-        modal.innerHTML = `
-          <button class="lightbox-close" type="button" aria-label="关闭预览">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
-          </button>
-          <figure class="lightbox-figure">
-            <img src="${escapeHtml(img.currentSrc || img.src)}" alt="${escapeHtml(img.alt || "")}" />
-            ${img.alt ? `<figcaption>${escapeHtml(img.alt)}</figcaption>` : ""}
-          </figure>`;
-        modal.addEventListener("click", (event) => {
-          if (event.target === modal || event.target.closest(".lightbox-close")) closeModal();
-        });
-        document.body.appendChild(modal);
-        document.body.style.overflow = "hidden";
-        activeModal = modal;
-        modal.querySelector(".lightbox-close")?.focus();
-      });
+      img.addEventListener("click", () => openLightbox(img.currentSrc || img.src, img.alt || ""));
     }
   }
 
@@ -737,6 +756,142 @@
     slot.appendChild(script);
   }
 
+  function getCommentProvider() {
+    const cfg = data.comments;
+    if (cfg?.provider === "giscus" && cfg.repo && cfg.repoId && cfg.categoryId) return "giscus";
+    if (cfg?.provider === "twikoo" && cfg.envId) return "twikoo";
+    return "";
+  }
+
+  const TWIKOO_SCRIPT = "/assets/vendor/twikoo.min.js";
+  let twikooLoader = null;
+  const loadTwikoo = () => {
+    twikooLoader ||= new Promise((resolve, reject) => {
+      if (window.twikoo) return resolve(window.twikoo);
+      const script = document.createElement("script");
+      script.src = TWIKOO_SCRIPT;
+      script.async = true;
+      script.onload = () => (window.twikoo ? resolve(window.twikoo) : reject(new Error("twikoo missing")));
+      script.onerror = () => { twikooLoader = null; reject(new Error("twikoo load failed")); };
+      document.head.appendChild(script);
+    });
+    return twikooLoader;
+  };
+
+  const NICK_MIN = 2;
+  const NICK_MAX = 20;
+  const normalizeNick = (value) => String(value || "").replace(/\s+/g, "").toLocaleLowerCase("zh-CN");
+  const reservedNicks = () => {
+    const extra = Array.isArray(data.comments?.reservedNames) ? data.comments.reservedNames : [];
+    return new Set([data.author, "博主", "站长", "管理员", "作者", "admin", "administrator", ...extra]
+      .filter(Boolean).map(normalizeNick));
+  };
+
+  // A stable, friendly default for visitors who leave the nickname blank.
+  const randomVisitorNick = () => {
+    const bytes = new Uint8Array(2);
+    (window.crypto || {}).getRandomValues?.(bytes);
+    const tag = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("") || Math.random().toString(16).slice(2, 6);
+    return `路过的读者·${tag}`;
+  };
+
+  const seedVisitorNick = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("twikoo") || "{}") || {};
+      if (!String(saved.nick || "").trim()) {
+        localStorage.setItem("twikoo", JSON.stringify({ mail: "", link: "", ...saved, nick: randomVisitorNick() }));
+      }
+    } catch {}
+  };
+
+  const isTwikooAdmin = () => {
+    try { return Boolean(localStorage.getItem("twikoo-access-token")); } catch { return false; }
+  };
+
+  const checkNick = (nick) => {
+    const trimmed = String(nick || "").trim();
+    const length = Array.from(trimmed).length;
+    if (length < NICK_MIN || length > NICK_MAX) return `昵称需要 ${NICK_MIN}–${NICK_MAX} 个字。`;
+    if (!isTwikooAdmin() && reservedNicks().has(normalizeNick(trimmed))) return "这个昵称是博主专用的，换一个吧。";
+    return "";
+  };
+
+  function mountTwikoo(slot, notice) {
+    const cfg = data.comments;
+    if (!slot || !cfg?.envId) return;
+    slot.innerHTML = `<div class="comments-loading">评论加载中…</div>`;
+
+    const showNotice = (text) => {
+      if (!notice) return;
+      notice.textContent = text;
+      notice.hidden = !text;
+    };
+
+    // Client-side nickname rules; the server's own limits still apply.
+    slot.addEventListener("click", (event) => {
+      if (!event.target.closest?.(".tk-send")) return;
+      const nickInput = slot.querySelector('input[name="nick"]');
+      if (nickInput && !nickInput.value.trim()) {
+        // Blank nickname: give the visitor a friendly default instead of "匿名".
+        nickInput.value = randomVisitorNick();
+        nickInput.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      const message = nickInput ? checkNick(nickInput.value) : "";
+      if (message) {
+        event.preventDefault();
+        event.stopPropagation();
+        showNotice(message);
+        nickInput.focus();
+      } else {
+        showNotice("");
+      }
+    }, true);
+
+    const start = () => {
+      seedVisitorNick();
+      loadTwikoo()
+        .then((twikoo) => {
+          if (!slot.isConnected) return;
+          slot.innerHTML = `<div id="twikoo-mount"></div>`;
+          return twikoo.init({
+            envId: cfg.envId,
+            el: "#twikoo-mount",
+            path: window.location.pathname,
+            lang: cfg.lang || "zh-CN"
+          });
+        })
+        .catch(() => {
+          if (slot.isConnected) slot.innerHTML = `<div class="comments-loading">评论暂时加载失败，请稍后刷新重试。</div>`;
+        });
+    };
+
+    if (!("IntersectionObserver" in window)) return start();
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        start();
+      }
+    }, { rootMargin: "600px 0px" });
+    observer.observe(slot);
+    addCleanup(() => observer.disconnect());
+  }
+
+  const authorCardMarkup = () => {
+    const bio = data.profile?.bio || data.description;
+    return `
+      <aside class="author-card" aria-label="关于作者">
+        <button class="avatar-zoom" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
+          <img class="author-card-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="56" height="56" loading="lazy" />
+        </button>
+        <div class="author-card-body">
+          <div class="author-card-kicker">作者</div>
+          <div class="author-card-name">${escapeHtml(data.author)}</div>
+          ${bio ? `<p class="author-card-bio">${escapeHtml(bio)}</p>` : ""}
+        </div>
+        <a class="author-card-link" href="/about/">关于我 →</a>
+      </aside>`;
+  };
+
   function renderArticle(post) {
     if (!post) return renderNotFound();
     const sInfo = getSeriesInfo(post);
@@ -749,13 +904,9 @@
       ? (sInfo.next ? { label: "系列下一篇 →", title: sInfo.next.title, href: postUrl(sInfo.next) } : { label: "返回首页 →", title: "浏览更多专栏与文章", href: "/" })
       : (orderedIndex >= 0 && orderedIndex < orderedPosts.length - 1 ? { label: "下一篇 →", title: orderedPosts[orderedIndex + 1].title, href: postUrl(orderedPosts[orderedIndex + 1]) } : { label: "返回首页 →", title: "浏览全部文章", href: "/" });
 
-    const hasComments = Boolean(
-      data.comments?.provider === "giscus" &&
-      data.comments.repo &&
-      data.comments.repoId &&
-      data.comments.categoryId
-    );
-    const discussionsUrl = hasComments ? `https://github.com/${data.comments.repo}/discussions` : "";
+    const commentProvider = getCommentProvider();
+    const hasComments = Boolean(commentProvider);
+    const discussionsUrl = commentProvider === "giscus" ? `https://github.com/${data.comments.repo}/discussions` : "";
 
     const content = post.html || "";
     setPageMeta(`${post.title} | ${data.name}`, post.excerpt || data.description);
@@ -779,7 +930,9 @@
               <h1>${escapeHtml(post.title)}</h1>
               ${post.excerpt ? `<p class="article-standfirst">${escapeHtml(post.excerpt)}</p>` : ""}
               <div class="article-byline">
-                <img class="article-avatar" src="/assets/avatar.jpg" alt="" aria-hidden="true" width="28" height="28" />
+                <button class="avatar-zoom avatar-zoom-sm" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
+                  <img class="article-avatar" src="/assets/avatar.jpg" alt="" width="28" height="28" />
+                </button>
                 <span class="byline-author">${escapeHtml(data.author)}</span>
                 <span class="meta-sep" aria-hidden="true">·</span>
                 <time datetime="${escapeHtml(post.date)}">${formatDate(post.date)}</time>
@@ -812,16 +965,21 @@
             </nav>
           </article>
 
+          ${authorCardMarkup()}
+
           ${hasComments ? `
             <section class="comments-card" id="comments-section" aria-labelledby="comments-heading">
               <div class="comments-head">
                 <div>
                   <h2 id="comments-heading">评论与交流</h2>
-                  <p>登录 GitHub 即可留言讨论，内容同步保存在仓库 Discussions。</p>
+                  <p>${commentProvider === "twikoo"
+                    ? "无需登录，填个昵称就能留言。邮箱选填，只用于显示头像和接收回复提醒，不会公开。"
+                    : "登录 GitHub 即可留言讨论，内容同步保存在仓库 Discussions。"}</p>
                 </div>
-                <a class="comments-repo-link" href="${escapeHtml(discussionsUrl)}" target="_blank" rel="noopener noreferrer">全部讨论 ↗</a>
+                ${discussionsUrl ? `<a class="comments-repo-link" href="${escapeHtml(discussionsUrl)}" target="_blank" rel="noopener noreferrer">全部讨论 ↗</a>` : ""}
               </div>
-              <div class="giscus-slot" id="giscus-slot"></div>
+              <p class="comments-notice" id="comments-notice" role="alert" hidden></p>
+              <div class="${commentProvider === "twikoo" ? "twikoo-slot" : "giscus-slot"}" id="comments-slot"></div>
             </section>` : ""}
         </div>
 
@@ -944,9 +1102,8 @@
     wireCodeBlocks(bodyEl);
     wireImageLightbox(bodyEl);
 
-    if (hasComments) {
-      mountGiscus($("#giscus-slot"));
-    }
+    if (commentProvider === "giscus") mountGiscus($("#comments-slot"));
+    if (commentProvider === "twikoo") mountTwikoo($("#comments-slot"), $("#comments-notice"));
 
     const copyBtn = $("#copy-link");
     if (copyBtn) {
