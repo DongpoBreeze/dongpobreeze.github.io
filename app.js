@@ -795,25 +795,67 @@
     return `路过的读者·${tag}`;
   };
 
+  const isDefaultVisitorNick = (nick) => /^路过的读者·[0-9a-f]{4}$/.test(String(nick || "").trim());
+
+  // A visitor may pick their own nickname once; after the first comment
+  // posted with it, the nickname is fixed in this browser.
+  const LOCKED_NICK_KEY = "blog-comment-nick";
+  const getLockedNick = () => {
+    try { return String(localStorage.getItem(LOCKED_NICK_KEY) || "").trim(); } catch { return ""; }
+  };
+  const lockNick = (nick) => {
+    try { localStorage.setItem(LOCKED_NICK_KEY, String(nick).trim()); } catch {}
+  };
+
   const seedVisitorNick = () => {
     try {
       const saved = JSON.parse(localStorage.getItem("twikoo") || "{}") || {};
-      if (!String(saved.nick || "").trim()) {
+      const locked = getLockedNick();
+      if (locked) {
+        if (saved.nick !== locked) localStorage.setItem("twikoo", JSON.stringify({ mail: "", link: "", ...saved, nick: locked }));
+      } else if (!String(saved.nick || "").trim()) {
         localStorage.setItem("twikoo", JSON.stringify({ mail: "", link: "", ...saved, nick: randomVisitorNick() }));
       }
     } catch {}
   };
 
-  const isTwikooAdmin = () => {
-    try { return Boolean(localStorage.getItem("twikoo-access-token")); } catch { return false; }
+  // Twikoo hands every visitor an access token, so holding one proves nothing;
+  // ask the server whether the token belongs to the logged-in blogger.
+  let adminCheck = { token: null, promise: null };
+  let knownAdmin = false;
+  const checkTwikooAdmin = (envId) => {
+    let token = "";
+    try { token = localStorage.getItem("twikoo-access-token") || ""; } catch {}
+    if (!token) return Promise.resolve((knownAdmin = false));
+    if (adminCheck.token !== token) {
+      adminCheck = {
+        token,
+        promise: fetch(envId, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: "GET_CONFIG", accessToken: token, envId })
+        })
+          .then((res) => res.json())
+          .then((body) => body?.config?.IS_ADMIN === true)
+          .catch(() => false)
+      };
+    }
+    return adminCheck.promise.then((isAdmin) => (knownAdmin = isAdmin));
   };
 
   const checkNick = (nick) => {
     const trimmed = String(nick || "").trim();
     const length = Array.from(trimmed).length;
     if (length < NICK_MIN || length > NICK_MAX) return `昵称需要 ${NICK_MIN}–${NICK_MAX} 个字。`;
-    if (!isTwikooAdmin() && reservedNicks().has(normalizeNick(trimmed))) return "这个昵称是博主专用的，换一个吧。";
+    if (reservedNicks().has(normalizeNick(trimmed))) return "这个昵称是博主专用的，换一个吧。";
     return "";
+  };
+
+  // Nicknames already used by other commenters (latest 100 comments and replies,
+  // the most the Twikoo server returns in one call).
+  const takenNicks = async (twikoo, envId) => {
+    const list = await twikoo.getRecentComments({ envId, pageSize: 100, includeReply: true });
+    return new Set((Array.isArray(list) ? list : []).map((item) => normalizeNick(item?.nick)).filter(Boolean));
   };
 
   function mountTwikoo(slot, notice) {
@@ -827,23 +869,79 @@
       notice.hidden = !text;
     };
 
-    // Client-side nickname rules; the server's own limits still apply.
+    const setNickInput = (input, value) => {
+      if (!input || input.value === value) return;
+      input.value = value;
+      // Twikoo copies the field into its own state on "change".
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    // Once a nickname is fixed, show it read-only (Twikoo may re-render the form).
+    const applyNickLock = () => {
+      const nickInput = slot.querySelector('input[name="nick"]');
+      const locked = knownAdmin ? "" : getLockedNick();
+      if (!nickInput) return;
+      if (locked) {
+        setNickInput(nickInput, locked);
+        if (!nickInput.readOnly) {
+          nickInput.readOnly = true;
+          nickInput.title = "昵称设置后不能再修改";
+          nickInput.classList.add("tk-nick-locked");
+        }
+      } else if (nickInput.classList.contains("tk-nick-locked")) {
+        nickInput.readOnly = false;
+        nickInput.removeAttribute("title");
+        nickInput.classList.remove("tk-nick-locked");
+      }
+    };
+    const lockObserver = new MutationObserver(applyNickLock);
+    lockObserver.observe(slot, { childList: true, subtree: true });
+    addCleanup(() => lockObserver.disconnect());
+
+    // Runs right before Twikoo sends a comment; throwing cancels the send.
+    // Client-side nickname rules, run right before Twikoo sends a comment;
+    // throwing cancels the send. The server's own limits still apply.
+    const reject = (message) => {
+      showNotice(message);
+      slot.querySelector('input[name="nick"]')?.focus();
+      throw new Error(message);
+    };
+    const onSubmit = async (comment) => {
+      showNotice("");
+      if (await checkTwikooAdmin(cfg.envId)) {
+        applyNickLock();
+        return;
+      }
+      const locked = getLockedNick();
+      if (locked) {
+        comment.nick = locked;
+        return;
+      }
+      const nick = String(comment.nick || "").trim();
+      const message = checkNick(nick);
+      if (message) reject(message);
+      let taken;
+      try {
+        taken = await takenNicks(window.twikoo, cfg.envId);
+      } catch {
+        reject("暂时无法确认昵称是否被占用，请稍后再试。");
+      }
+      if (taken.has(normalizeNick(nick))) reject(`昵称「${nick}」已经有人用了，换一个吧。`);
+      // The random default doesn't use up the one-time choice.
+      if (!isDefaultVisitorNick(nick)) {
+        lockNick(nick);
+        applyNickLock();
+      }
+    };
+
     slot.addEventListener("click", (event) => {
       if (!event.target.closest?.(".tk-send")) return;
       const nickInput = slot.querySelector('input[name="nick"]');
+      applyNickLock();
       if (nickInput && !nickInput.value.trim()) {
         // Blank nickname: give the visitor a friendly default instead of "匿名".
-        nickInput.value = randomVisitorNick();
-        nickInput.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      const message = nickInput ? checkNick(nickInput.value) : "";
-      if (message) {
-        event.preventDefault();
-        event.stopPropagation();
-        showNotice(message);
-        nickInput.focus();
-      } else {
-        showNotice("");
+        setNickInput(nickInput, randomVisitorNick());
       }
     }, true);
 
@@ -857,9 +955,12 @@
             envId: cfg.envId,
             el: "#twikoo-mount",
             path: window.location.pathname,
-            lang: cfg.lang || "zh-CN"
+            lang: cfg.lang || "zh-CN",
+            onSubmit
           });
         })
+        .then(() => checkTwikooAdmin(cfg.envId))
+        .then(() => { if (slot.isConnected) applyNickLock(); })
         .catch(() => {
           if (slot.isConnected) slot.innerHTML = `<div class="comments-loading">评论暂时加载失败，请稍后刷新重试。</div>`;
         });
@@ -973,7 +1074,7 @@
                 <div>
                   <h2 id="comments-heading">评论与交流</h2>
                   <p>${commentProvider === "twikoo"
-                    ? "无需登录，填个昵称就能留言。邮箱选填，只用于显示头像和接收回复提醒，不会公开。"
+                    ? "无需登录，填个昵称就能留言。昵称不能和别人重名，设定后不能再改。邮箱选填，只用于显示头像和接收回复提醒，不会公开。"
                     : "登录 GitHub 即可留言讨论，内容同步保存在仓库 Discussions。"}</p>
                 </div>
                 ${discussionsUrl ? `<a class="comments-repo-link" href="${escapeHtml(discussionsUrl)}" target="_blank" rel="noopener noreferrer">全部讨论 ↗</a>` : ""}

@@ -1695,6 +1695,10 @@ a.series-box-item:hover {
 .twikoo .tk-nick { color: var(--ink); }
 .twikoo .tk-time,
 .twikoo .tk-extras { color: var(--muted); }
+.twikoo input.tk-nick-locked {
+  color: var(--muted);
+  cursor: not-allowed;
+}
 
 /* Author card under articles */
 .author-card {
