@@ -2,6 +2,8 @@
 title: 从人工手动筛选到半自动工作台：一套 AI 求职工作流的设计与迭代（上）
 date: 2026-12-03
 slug: ai-job-workflow-part-1
+series: AI 求职工作流的设计与迭代
+seriesOrder: 1
 description: 厌倦了每天在招聘软件里反复刷到重复岗位和“标题党”JD，我花了一个多月从零散脚本打磨出一套四模块半自动求职工作台。本文记录这套工作流从 0 到 1 的设计思路、给 AI 审核做减法的关键拐点，以及安全边界的取舍。
 draft: false
 tags:
@@ -10,8 +12,6 @@ tags:
   - 效率实践
 ---
 
-> 这是「AI 求职工作流设计与迭代」系列的**上篇**，记录从纯人工手动筛选投递，演进到四模块半自动桌面工作台的全过程。下篇将接着聊如何零侵入接入 AI 托管、通过切换数据源实现命中率质变，并跑稳低功耗的每日全自动定时投递：[阅读下篇](/posts/ai-job-workflow-part-2/)。
->
 > 项目 GitHub 地址：[DongpoBreeze/boss-architecture-collector](https://github.com/DongpoBreeze/boss-architecture-collector)
 
 ## 一、为什么动念自己折腾一套求职工作流？

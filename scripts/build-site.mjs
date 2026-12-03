@@ -96,12 +96,16 @@ function parsePost(source, filePath, rootDir, postsRoot, markdown) {
   if (data.description !== undefined && typeof data.description !== "string") throw new Error(label + " description must be text.");
   if (data.tags !== undefined && (!Array.isArray(data.tags) || data.tags.some((tag) => typeof tag !== "string" || !tag.trim()))) throw new Error(label + " tags must be a YAML list of nonempty text values.");
   const tags = [...new Set((data.tags || []).map((tag) => tag.trim().normalize("NFC")))];
+  if (data.series !== undefined && (typeof data.series !== "string" || !data.series.trim())) throw new Error(label + " series must be nonempty text.");
+  if (data.seriesOrder !== undefined && (!Number.isInteger(data.seriesOrder) || data.seriesOrder < 1)) throw new Error(label + " seriesOrder must be a positive whole number.");
   const tokens = markdown.parse(content, {});
   const text = plainText(tokens);
   const cjkCharacters = (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) || []).length;
   const otherWords = (text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu, " ").match(/[\p{L}\p{N}]+/gu) || []).length;
   return {
     slug, title: data.title.trim(), date: data.date, tags,
+    ...(data.series !== undefined ? { series: data.series.trim().normalize("NFC") } : {}),
+    ...(data.seriesOrder !== undefined ? { seriesOrder: data.seriesOrder } : {}),
     excerpt: (data.description?.trim() || text).slice(0, 220),
     reading: Math.max(1, Math.ceil(cjkCharacters / 400 + otherWords / 260)),
     html: markdown.renderer.render(tokens, markdown.options, {}),

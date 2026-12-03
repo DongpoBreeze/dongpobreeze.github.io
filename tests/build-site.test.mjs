@@ -213,3 +213,26 @@ test("configuration and destructive output paths are validated", async (t) => {
   await writeFile(join(rootDir, "blog.config.json"), JSON.stringify({ ...defaultConfig, baseUrl: "javascript:alert(1)" }));
   await assert.rejects(buildSite({ rootDir }), /HTTP\(S\) site origin/);
 });
+
+test("optional series metadata is published and validated", async (t) => {
+  const rootDir = await fixture(t);
+  await post(rootDir, "part-1.md", { title: "上篇", date: "2026-12-03", slug: "part-1", series: " 求职工作流 ", seriesOrder: 1 });
+  await post(rootDir, "part-2.md", { title: "下篇", date: "2026-12-03", slug: "part-2", series: "求职工作流", seriesOrder: 2 });
+  await post(rootDir, "single.md", { title: "单篇", date: "2026-12-01", slug: "single" });
+  const site = await buildSite({ rootDir });
+  const bySlug = Object.fromEntries(site.posts.map((item) => [item.slug, item]));
+  assert.equal(bySlug["part-1"].series, "求职工作流");
+  assert.equal(bySlug["part-1"].seriesOrder, 1);
+  assert.equal(bySlug["part-2"].seriesOrder, 2);
+  assert.equal("series" in bySlug.single, false);
+  assert.equal("seriesOrder" in bySlug.single, false);
+  for (const [fields, error] of [
+    [{ title: "坏系列", date: "2026-12-03", series: "  " }, /series must be nonempty text/],
+    [{ title: "坏序号", date: "2026-12-03", series: "系列", seriesOrder: 0 }, /seriesOrder must be a positive whole number/],
+    [{ title: "坏序号", date: "2026-12-03", series: "系列", seriesOrder: "1" }, /seriesOrder must be a positive whole number/]
+  ]) {
+    const badRoot = await fixture(t);
+    await post(badRoot, "bad.md", fields);
+    await assert.rejects(buildSite({ rootDir: badRoot }), error);
+  }
+});

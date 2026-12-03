@@ -2,6 +2,8 @@
 title: 从半自动工作台到每日全自动投递：一套 AI 求职工作流的设计与迭代（下）
 date: 2026-12-03
 slug: ai-job-workflow-part-2
+series: AI 求职工作流的设计与迭代
+seriesOrder: 2
 description: 当半自动求职工作台趋于成熟，如何零侵入升级成每日定时运转的全自动投递流？本文复盘漏斗诊断如何把有效岗位从 14 岗拉到 107 岗、放弃关键词海搜切换推荐流让目标岗从 2 个飙到 84 个的破局思路，以及低功耗定时唤醒的闭环打磨。
 draft: false
 tags:
@@ -10,8 +12,6 @@ tags:
   - 效率实践
 ---
 
-> 这是「AI 求职工作流设计与迭代」系列的**下篇**。如果你还没看过前半段从手动海刷到四模块半自动工作台的成型过程，可以先从这里读起：[阅读上篇](/posts/ai-job-workflow-part-1/)。
->
 > 项目 GitHub 地址：[DongpoBreeze/boss-architecture-collector](https://github.com/DongpoBreeze/boss-architecture-collector)
 
 ## 一、从半自动到托管：不推翻重写，先划人机边界
