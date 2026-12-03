@@ -403,7 +403,7 @@
             <h1>${escapeHtml(post.title)}</h1>
             ${post.excerpt ? `<p class="article-standfirst">${escapeHtml(post.excerpt)}</p>` : ""}
             <div class="article-byline">
-              <span class="article-avatar" aria-hidden="true">${escapeHtml((data.author || "D")[0].toUpperCase())}</span>
+              <img class="article-avatar" src="/assets/avatar.jpg" alt="" aria-hidden="true" width="28" height="28" />
               <span class="byline-author">${escapeHtml(data.author)}</span>
               <span class="meta-sep" aria-hidden="true">·</span>
               <time datetime="${escapeHtml(post.date)}">${formatDate(post.date)}</time>
@@ -634,6 +634,34 @@
       route();
     }
   });
+
+  const themeToggle = document.getElementById("theme-toggle");
+  const syncThemeUI = () => {
+    const isDark = document.documentElement.classList.contains("dark");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = isDark ? "#0b1120" : "#ffffff";
+    if (themeToggle) {
+      const label = isDark ? "切换浅色主题" : "切换深色主题";
+      themeToggle.setAttribute("aria-label", label);
+      themeToggle.title = label;
+    }
+  };
+  try {
+    const savedTheme = localStorage.getItem("notes-theme");
+    if (savedTheme === "dark" || (!savedTheme && matchMedia("(prefers-color-scheme: dark)").matches)) {
+      document.documentElement.classList.add("dark");
+    } else if (savedTheme === "light") {
+      document.documentElement.classList.remove("dark");
+    }
+  } catch {}
+  syncThemeUI();
+  if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+      const isDark = document.documentElement.classList.toggle("dark");
+      try { localStorage.setItem("notes-theme", isDark ? "dark" : "light"); } catch {}
+      syncThemeUI();
+    });
+  }
 
   const yearEl = document.getElementById("year");
   if (yearEl) yearEl.textContent = new Date().getFullYear();
