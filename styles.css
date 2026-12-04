@@ -168,6 +168,7 @@ svg {
   color: var(--muted);
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.15s ease, background 0.15s ease;
 }
 .primary-nav a:hover {
@@ -686,10 +687,17 @@ a.tag-pill:hover {
   font-size: 12px;
 }
 .series-card-title {
-  margin: 12px 0 14px;
+  margin: 12px 0 8px;
   font-size: 19px;
   font-weight: 700;
   line-height: 1.4;
+}
+.series-card-title a:hover { color: var(--series); }
+.column-desc {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.65;
 }
 .series-outline {
   margin: 0;
@@ -727,6 +735,13 @@ a.tag-pill:hover {
   font-size: 11px;
   font-weight: 700;
 }
+.column-date {
+  flex: none;
+  color: var(--subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .series-step-title {
   flex: 1;
   font-size: 14px;
@@ -741,9 +756,26 @@ a.tag-pill:hover {
   white-space: nowrap;
 }
 .series-card-foot {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: auto;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.series-outline + .series-card-foot { margin-top: 14px; }
+.column-more {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--series);
+  white-space: nowrap;
+}
+.column-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Post Card Grid */

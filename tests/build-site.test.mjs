@@ -65,10 +65,10 @@ test("zero posts rebuild removes old articles and publishes only generated site 
   assert.deepEqual((await published(rootDir)).posts, []);
   assert.equal(await exists(join(rootDir, "dist", "posts")), false);
   assert.equal(await exists(join(rootDir, "dist", "tags", "deleted-topic")), false);
-  for (const route of ["archive", "tags", "search", "about"]) assert.equal(await exists(join(rootDir, "dist", route, "index.html")), true);
+  for (const route of ["columns", "archive", "tags", "search", "about"]) assert.equal(await exists(join(rootDir, "dist", route, "index.html")), true);
   for (const filename of ["404.html", "robots.txt", "sitemap.xml", "feed.xml", ".nojekyll"]) assert.equal(await exists(join(rootDir, "dist", filename)), true);
   assert.doesNotMatch(await readFile(join(rootDir, "dist", "feed.xml"), "utf8"), /<item>/);
-  assert.equal((await readFile(join(rootDir, "dist", "sitemap.xml"), "utf8")).match(/<url>/g).length, 5);
+  assert.equal((await readFile(join(rootDir, "dist", "sitemap.xml"), "utf8")).match(/<url>/g).length, 6);
   assert.doesNotMatch(await allOutput(join(rootDir, "dist")), /SENTINEL|\{\{SITE_/);
   assert.equal(await exists(join(rootDir, "dist", "assets", "note.md")), false);
   assert.equal(await exists(join(rootDir, "dist", "assets", ".gitkeep")), false);
@@ -261,6 +261,43 @@ test("optional profile and comments config are published and validated", async (
     [{ profile: { github: "javascript:alert(1)" } }, /profile\.github must be a valid HTTP\(S\) URL/],
     [{ profile: { focus: [""] } }, /profile\.focus must be a list/],
     [{ comments: [] }, /comments must be an object/]
+  ]) {
+    const badRoot = await fixture(t, badConfig);
+    await assert.rejects(buildSite({ rootDir: badRoot }), error);
+  }
+});
+
+test("optional category and columns config are published and validated", async (t) => {
+  const columns = [
+    { name: " AI 应用 ", description: "实战与工具迭代" },
+    { name: "产品与商业", description: "产品形态与交付思考" },
+    { name: "思考随笔", description: "日常复盘" }
+  ];
+  const rootDir = await fixture(t, { columns });
+  await post(rootDir, "p1.md", { title: "第一篇", date: "2026-12-03", slug: "p1", category: "AI 应用", tags: ["自动化"] });
+  await post(rootDir, "p2.md", { title: "第二篇", date: "2026-07-19", slug: "p2", category: "其他专题", tags: ["商业化"] });
+  const site = await buildSite({ rootDir });
+  const bySlug = Object.fromEntries(site.posts.map((item) => [item.slug, item]));
+  assert.equal(bySlug.p1.category, "AI 应用");
+  assert.equal(bySlug.p2.category, "其他专题");
+  assert.deepEqual(Object.keys(site.columnRoutes), ["AI 应用", "产品与商业", "思考随笔", "其他专题"]);
+  assert.equal(await exists(join(rootDir, "dist", "columns", "index.html")), true);
+  assert.equal(await exists(join(rootDir, "dist", "columns", site.columnRoutes["AI 应用"], "index.html")), true);
+  assert.equal(await exists(join(rootDir, "dist", "columns", site.columnRoutes["其他专题"], "index.html")), true);
+
+  for (const [badPost, error] of [
+    [{ title: "坏分类", date: "2026-12-03", category: "   " }, /category must be nonempty text/],
+    [{ title: "坏分类2", date: "2026-12-03", category: 123 }, /category must be nonempty text/]
+  ]) {
+    const badRoot = await fixture(t);
+    await post(badRoot, "bad.md", badPost);
+    await assert.rejects(buildSite({ rootDir: badRoot }), error);
+  }
+  for (const [badConfig, error] of [
+    [{ columns: "bad" }, /columns must be a list/],
+    [{ columns: [{ name: "  " }] }, /columns items must have a nonempty name/],
+    [{ columns: [{ name: "AI 应用" }, { name: "AI 应用" }] }, /columns contains duplicate name/],
+    [{ columns: [{ name: "AI 应用", description: 42 }] }, /columns description must be text/]
   ]) {
     const badRoot = await fixture(t, badConfig);
     await assert.rejects(buildSite({ rootDir: badRoot }), error);

@@ -2,10 +2,10 @@
 title: AI 时代的产物，该做产品化还是定制化？
 date: 2026-07-19
 slug: ai-productization-vs-customization
+category: 产品与商业
 description: 从互联网早期、电气化和 ERP 的历史对照出发，拆解 AI 为什么更可能走向“生产层标准化、交付层定制化”，再落回一线交付里的套壳误区，以及生产型 AI 按“智能工位”做统计验收的思路。
 draft: false
 tags:
-  - AI应用
   - 产品思考
   - 商业化
 ---

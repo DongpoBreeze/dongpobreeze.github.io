@@ -120,7 +120,22 @@
   const allTags = [...new Set(data.posts.flatMap((post) => post.tags || []))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const tagCount = (tag) => data.posts.filter((post) => (post.tags || []).includes(tag)).length;
   const tagUrl = (tag) => `/tags/${encodeURIComponent(data.tagRoutes?.[tag] || tag)}/`;
+  const columnUrl = (name) => `/columns/${encodeURIComponent(data.columnRoutes?.[name] || name)}/`;
   const postUrl = (post) => `/posts/${encodeURIComponent(post.slug)}/`;
+
+  const configuredColumns = Array.isArray(data.columns) ? data.columns : [];
+  const columnDescMap = new Map(configuredColumns.map((item) => [item.name, item.description || ""]));
+  const columnOrder = [
+    ...configuredColumns.map((item) => item.name),
+    ...[...new Set(orderedPosts.map((post) => post.category).filter((name) => name && !columnDescMap.has(name)))].sort((a, b) => a.localeCompare(b, "zh-CN"))
+  ];
+  const columnList = columnOrder.map((name) => {
+    const items = orderedPosts.filter((post) => post.category === name);
+    const latestDate = items.reduce((latest, item) => (item.date > latest ? item.date : latest), "");
+    const tags = [...new Set(items.flatMap((item) => item.tags || []))];
+    return { name, description: columnDescMap.get(name) || "", items, latestDate, tags };
+  });
+  const activeColumns = columnList.filter((col) => col.items.length > 0);
 
   const plainTextCache = new Map();
   const getPostPlainText = (post) => {
@@ -153,6 +168,11 @@
     return `<div class="tag-list">${shown.map((tag) => `<a class="tag-pill" href="${tagUrl(tag)}">${escapeHtml(tag)}</a>`).join("")}</div>`;
   };
 
+  const matchExistingColumn = (label) => {
+    const normalized = String(label || "").replace(/\s+/g, "").toLocaleLowerCase("zh-CN");
+    return activeColumns.find((col) => col.name.replace(/\s+/g, "").toLocaleLowerCase("zh-CN") === normalized)?.name || null;
+  };
+
   const matchExistingTag = (label) => {
     const normalized = String(label || "").replace(/\s+/g, "").toLocaleLowerCase("zh-CN");
     return allTags.find((tag) => tag.replace(/\s+/g, "").toLocaleLowerCase("zh-CN") === normalized) || null;
@@ -171,7 +191,9 @@
 
     const stats = [
       { label: "文章", value: orderedPosts.length, href: "/archive/" },
-      ...(seriesList.length ? [{ label: "系列", value: seriesList.length, href: "/#sec-series" }] : []),
+      ...(activeColumns.length
+        ? [{ label: "专栏", value: activeColumns.length, href: "/columns/" }]
+        : (seriesList.length ? [{ label: "系列", value: seriesList.length, href: "/#sec-series" }] : [])),
       { label: "主题", value: allTags.length, href: "/tags/" }
     ];
 
@@ -192,9 +214,11 @@
         ${focusList.length ? `
           <div class="profile-focus" aria-label="关注方向">
             ${focusList.map((item) => {
-              const matched = matchExistingTag(item);
-              return matched
-                ? `<a class="focus-chip focus-chip-link" href="${tagUrl(matched)}">${escapeHtml(item)}</a>`
+              const matchedCol = matchExistingColumn(item);
+              if (matchedCol) return `<a class="focus-chip focus-chip-link" href="${columnUrl(matchedCol)}">${escapeHtml(item)}</a>`;
+              const matchedTag = matchExistingTag(item);
+              return matchedTag
+                ? `<a class="focus-chip focus-chip-link" href="${tagUrl(matchedTag)}">${escapeHtml(item)}</a>`
                 : `<span class="focus-chip">${escapeHtml(item)}</span>`;
             }).join("")}
           </div>` : ""}
@@ -285,11 +309,13 @@
 
   const postCardMarkup = (post, { queryTokens = [], snippetHtml = "", bodyMatch = false } = {}) => {
     const sInfo = getSeriesInfo(post);
-    const badge = sInfo
-      ? `<span class="badge badge-series">系列 · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>`
-      : post.tags?.length
-        ? `<a class="badge badge-tag" href="${tagUrl(post.tags[0])}">${escapeHtml(post.tags[0])}</a>`
-        : `<span class="badge badge-tag">文章</span>`;
+    const badge = post.category
+      ? `<a class="badge badge-series" href="${columnUrl(post.category)}">${escapeHtml(post.category)}</a>`
+      : sInfo
+        ? `<span class="badge badge-series">系列 · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>`
+        : post.tags?.length
+          ? `<a class="badge badge-tag" href="${tagUrl(post.tags[0])}">${escapeHtml(post.tags[0])}</a>`
+          : `<span class="badge badge-tag">文章</span>`;
 
     const titleHtml = queryTokens.length ? highlightText(post.title, queryTokens) : escapeHtml(post.title);
     const excerptMarkup = snippetHtml
@@ -311,6 +337,33 @@
         <div class="post-card-foot">
           ${tagPillsMarkup(post.tags, 3)}
           <a class="read-more" href="${postUrl(post)}" aria-label="阅读《${escapeHtml(post.title)}》">阅读 <span aria-hidden="true">→</span></a>
+        </div>
+      </article>`;
+  };
+
+  const columnCardMarkup = (column, { maxItems = 4 } = {}) => {
+    const shown = column.items.slice(0, maxItems);
+    return `
+      <article class="series-card column-card">
+        <div class="series-card-head">
+          <a class="badge badge-series" href="${columnUrl(column.name)}">专栏</a>
+          <span class="series-count">共 ${column.items.length} 篇 · 更新于 ${formatDateCompact(column.latestDate)}</span>
+        </div>
+        <h3 class="series-card-title"><a href="${columnUrl(column.name)}">${escapeHtml(column.name)}</a></h3>
+        ${column.description ? `<p class="column-desc">${escapeHtml(column.description)}</p>` : ""}
+        <ul class="series-outline">
+          ${shown.map((item) => `
+            <li>
+              <a href="${postUrl(item)}">
+                <span class="column-date">${formatDateCompact(item.date)}</span>
+                <span class="series-step-title">${escapeHtml(item.title)}</span>
+                <span class="series-step-meta">${item.reading || 1} 分钟</span>
+              </a>
+            </li>`).join("")}
+        </ul>
+        <div class="series-card-foot">
+          ${column.tags.length ? tagPillsMarkup(column.tags, 3) : ""}
+          <a class="column-more" href="${columnUrl(column.name)}">查看全部 ${column.items.length} 篇 <span aria-hidden="true">→</span></a>
         </div>
       </article>`;
   };
@@ -343,7 +396,8 @@
         <div class="archive-main">
           <div class="archive-title-line">
             <a class="archive-title" href="${postUrl(post)}">${escapeHtml(post.title)}</a>
-            ${sInfo ? `<span class="badge badge-series badge-sm">${escapeHtml(sInfo.name)} · ${sInfo.index + 1}/${sInfo.total}</span>` : ""}
+            ${post.category ? `<a class="badge badge-series badge-sm" href="${columnUrl(post.category)}">${escapeHtml(post.category)}</a>` : ""}
+            ${sInfo && sInfo.total > 1 ? `<span class="badge badge-tag badge-sm">${escapeHtml(sInfo.name)} · ${sInfo.index + 1}/${sInfo.total}</span>` : ""}
           </div>
           ${post.excerpt ? `<p class="archive-excerpt">${escapeHtml(post.excerpt)}</p>` : ""}
         </div>
@@ -480,8 +534,19 @@
   }
 
   function renderHome() {
-    const mainHtml = `
-      ${seriesList.length ? `
+    const topSection = activeColumns.length
+      ? `
+        <section class="home-section" aria-labelledby="sec-columns">
+          <div class="section-head">
+            <div>
+              <h2 id="sec-columns">专栏分类</h2>
+              <p class="section-desc">按内容方向整理的固定专栏，方便按兴趣直接进入。</p>
+            </div>
+            <a class="section-link" href="/columns/">全部专栏 <span aria-hidden="true">→</span></a>
+          </div>
+          <div class="series-grid">${activeColumns.map((col) => columnCardMarkup(col, { maxItems: 4 })).join("")}</div>
+        </section>`
+      : (seriesList.length ? `
         <section class="home-section" aria-labelledby="sec-series">
           <div class="section-head">
             <div>
@@ -490,7 +555,10 @@
             </div>
           </div>
           <div class="series-grid">${seriesList.map(seriesCardMarkup).join("")}</div>
-        </section>` : ""}
+        </section>` : "");
+
+    const mainHtml = `
+      ${topSection}
 
       <section class="home-section" aria-labelledby="sec-posts">
         <div class="section-head">
@@ -540,7 +608,7 @@
     const years = Object.keys(groups).sort((a, b) => Number(b) - Number(a));
 
     renderShell(`
-      ${pageHead("按时间整理", "文章归档", `共收录 ${orderedPosts.length} 篇文章${seriesList.length ? `，包含 ${seriesList.length} 个专题系列` : ""}。`)}
+      ${pageHead("按时间整理", "文章归档", `共收录 ${orderedPosts.length} 篇文章${activeColumns.length ? `，分布在 ${activeColumns.length} 个专栏` : (seriesList.length ? `，包含 ${seriesList.length} 个专题系列` : "")}。`)}
       <div class="archive-wrap">
         ${years.map((year) => `
           <section class="archive-group" aria-labelledby="year-${year}">
@@ -551,6 +619,35 @@
             <div class="archive-panel">${groups[year].map(archiveRowMarkup).join("")}</div>
           </section>`).join("")}
       </div>`);
+  }
+
+  function renderColumns() {
+    renderShell(`
+      ${pageHead("内容分类", "专栏分类", "按固定方向归类文章，每个专栏收录该方向下的全部文章。")}
+      <section class="content-block">
+        ${activeColumns.length
+          ? `<div class="series-grid">${activeColumns.map((col) => columnCardMarkup(col, { maxItems: 6 })).join("")}</div>`
+          : emptyState("暂时还没有已发布的专栏文章。")}
+      </section>`);
+  }
+
+  function renderColumn(route) {
+    const name = Object.entries(data.columnRoutes || {}).find(([, slug]) => slug === route)?.[0] || route;
+    const column = columnList.find((item) => item.name === name);
+    if (!column) return renderNotFound();
+    const subtitle = column.description
+      ? `${column.description}（共 ${column.items.length} 篇）`
+      : `共 ${column.items.length} 篇文章`;
+    renderShell(`
+      <nav class="breadcrumb" aria-label="面包屑导航">
+        <a href="/">首页</a><span aria-hidden="true">/</span><a href="/columns/">专栏</a><span aria-hidden="true">/</span><span>${escapeHtml(column.name)}</span>
+      </nav>
+      ${pageHead("专栏", column.name, subtitle)}
+      <section class="content-block">
+        ${column.items.length
+          ? `<div class="card-grid">${column.items.map((post) => postCardMarkup(post)).join("")}</div>`
+          : emptyState("这个专栏暂时还没有文章。")}
+      </section>`);
   }
 
   function renderTags() {
@@ -608,11 +705,11 @@
   function renderSearch() {
     const initial = new URLSearchParams(window.location.search).get("q") || "";
     renderShell(`
-      ${pageHead("站内检索", "搜索文章", "支持检索标题、系列、主题以及文章正文，多个关键词用空格分隔。")}
+      ${pageHead("站内检索", "搜索文章", "支持检索标题、专栏、主题以及文章正文，多个关键词用空格分隔。")}
       <section class="search-shell">
         <form class="search-form" role="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.7"></circle><path d="m16 16 4.5 4.5"></path></svg>
-          <input id="search-input" type="search" name="q" value="${escapeHtml(initial)}" placeholder="输入关键词搜索标题或正文，例如：工作流、台账、AI应用…" autocomplete="off" aria-label="搜索文章标题、系列、主题和正文" />
+          <input id="search-input" type="search" name="q" value="${escapeHtml(initial)}" placeholder="输入关键词搜索标题、专栏或正文，例如：工作流、智能工位、AI 应用…" autocomplete="off" aria-label="搜索文章标题、专栏、主题和正文" />
           <button class="clear-search" type="button" id="clear-search" aria-label="清除搜索" title="清除搜索" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
           </button>
@@ -653,7 +750,7 @@
           matchedEntries.push({ post, score: 0, snippetHtml: "", bodyMatch: false });
           continue;
         }
-        const metaHaystack = [post.title, post.series || "", post.excerpt || "", ...(post.tags || [])]
+        const metaHaystack = [post.title, post.category || "", post.series || "", post.excerpt || "", ...(post.tags || [])]
           .join(" ")
           .toLocaleLowerCase("zh-CN");
         const bodyHaystack = getPostPlainText(post).toLocaleLowerCase("zh-CN");
@@ -996,12 +1093,13 @@
   function renderArticle(post) {
     if (!post) return renderNotFound();
     const sInfo = getSeriesInfo(post);
+    const hasMultiSeries = Boolean(sInfo && sInfo.total > 1);
     const orderedIndex = orderedPosts.findIndex((item) => item.slug === post.slug);
-    const prevLink = sInfo
+    const prevLink = hasMultiSeries
       ? (sInfo.prev ? { label: "← 系列上一篇", title: sInfo.prev.title, href: postUrl(sInfo.prev) } : { label: "← 返回目录", title: "查看全部文章归档", href: "/archive/" })
       : (orderedIndex > 0 ? { label: "← 上一篇", title: orderedPosts[orderedIndex - 1].title, href: postUrl(orderedPosts[orderedIndex - 1]) } : { label: "← 返回列表", title: "查看全部文章归档", href: "/archive/" });
 
-    const nextLink = sInfo
+    const nextLink = hasMultiSeries
       ? (sInfo.next ? { label: "系列下一篇 →", title: sInfo.next.title, href: postUrl(sInfo.next) } : { label: "返回首页 →", title: "浏览更多专栏与文章", href: "/" })
       : (orderedIndex >= 0 && orderedIndex < orderedPosts.length - 1 ? { label: "下一篇 →", title: orderedPosts[orderedIndex + 1].title, href: postUrl(orderedPosts[orderedIndex + 1]) } : { label: "返回首页 →", title: "浏览全部文章", href: "/" });
 
@@ -1016,8 +1114,10 @@
       <nav class="breadcrumb" aria-label="面包屑导航">
         <a href="/">首页</a>
         <span aria-hidden="true">/</span>
-        ${post.tags?.length ? `<a href="${tagUrl(post.tags[0])}">${escapeHtml(post.tags[0])}</a><span aria-hidden="true">/</span>` : ""}
-        <span class="breadcrumb-current">${escapeHtml(sInfo ? sInfo.name : "正文")}</span>
+        ${post.category
+          ? `<a href="${columnUrl(post.category)}">${escapeHtml(post.category)}</a><span aria-hidden="true">/</span>`
+          : (post.tags?.length ? `<a href="${tagUrl(post.tags[0])}">${escapeHtml(post.tags[0])}</a><span aria-hidden="true">/</span>` : "")}
+        <span class="breadcrumb-current">正文</span>
       </nav>
 
       <div class="article-layout" id="article-layout">
@@ -1025,7 +1125,8 @@
           <article class="article-card">
             <header class="article-head">
               <div class="article-kicker-row">
-                ${sInfo ? `<span class="badge badge-series">${escapeHtml(sInfo.name)} · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>` : ""}
+                ${post.category ? `<a class="badge badge-series" href="${columnUrl(post.category)}">${escapeHtml(post.category)}</a>` : ""}
+                ${hasMultiSeries ? `<span class="badge badge-tag">${escapeHtml(sInfo.name)} · 第 ${sInfo.index + 1}/${sInfo.total} 篇</span>` : ""}
                 ${tagPillsMarkup(post.tags)}
               </div>
               <h1>${escapeHtml(post.title)}</h1>
@@ -1046,13 +1147,13 @@
               </div>
             </header>
 
-            ${seriesBannerMarkup(sInfo, post)}
+            ${hasMultiSeries ? seriesBannerMarkup(sInfo, post) : ""}
 
             <div id="toc-mobile-slot"></div>
 
             <div class="article-body" id="article-body">${content}</div>
 
-            ${sInfo ? `<div class="article-series-bottom">${seriesBannerMarkup(sInfo, post)}</div>` : ""}
+            ${hasMultiSeries ? `<div class="article-series-bottom">${seriesBannerMarkup(sInfo, post)}</div>` : ""}
 
             <nav class="article-pager" aria-label="相邻文章导航">
               <a class="pager-card" href="${prevLink.href}">
@@ -1254,6 +1355,10 @@
     if (path === "/") {
       setPageMeta(`${data.name} | ${data.tagline}`, data.description);
       renderHome();
+    } else if (path === "/columns") {
+      renderColumns();
+    } else if (path.startsWith("/columns/")) {
+      renderColumn(decodeURIComponent(path.slice("/columns/".length)));
     } else if (path === "/archive") {
       renderArchive();
     } else if (path === "/tags") {
@@ -1286,7 +1391,7 @@
       event.shiftKey ||
       event.altKey ||
       link.origin !== window.location.origin ||
-      !/^\/(?:$|archive\/?$|tags(?:\/|$)|about\/?$|search\/?$|posts(?:\/|$))/.test(link.pathname)
+      !/^\/(?:$|columns(?:\/|$)|archive\/?$|tags(?:\/|$)|about\/?$|search\/?$|posts(?:\/|$))/.test(link.pathname)
     ) {
       return;
     }

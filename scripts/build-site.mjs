@@ -15,6 +15,7 @@ const slugKey = (slug) => slug.normalize("NFC").toLocaleLowerCase("en-US");
 const basicSlug = (value) => value.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").toLocaleLowerCase("en-US");
 const postUrl = (post) => "/posts/" + encodeURIComponent(post.slug) + "/";
 const tagUrl = (slug) => "/tags/" + encodeURIComponent(slug) + "/";
+const columnUrl = (slug) => "/columns/" + encodeURIComponent(slug) + "/";
 const inside = (parent, child) => { const path = relative(parent, child); return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep)); };
 const windowsReserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
@@ -96,6 +97,7 @@ function parsePost(source, filePath, rootDir, postsRoot, markdown) {
   if (data.description !== undefined && typeof data.description !== "string") throw new Error(label + " description must be text.");
   if (data.tags !== undefined && (!Array.isArray(data.tags) || data.tags.some((tag) => typeof tag !== "string" || !tag.trim()))) throw new Error(label + " tags must be a YAML list of nonempty text values.");
   const tags = [...new Set((data.tags || []).map((tag) => tag.trim().normalize("NFC")))];
+  if (data.category !== undefined && (typeof data.category !== "string" || !data.category.trim())) throw new Error(label + " category must be nonempty text.");
   if (data.series !== undefined && (typeof data.series !== "string" || !data.series.trim())) throw new Error(label + " series must be nonempty text.");
   if (data.seriesOrder !== undefined && (!Number.isInteger(data.seriesOrder) || data.seriesOrder < 1)) throw new Error(label + " seriesOrder must be a positive whole number.");
   const tokens = markdown.parse(content, {});
@@ -104,6 +106,7 @@ function parsePost(source, filePath, rootDir, postsRoot, markdown) {
   const otherWords = (text.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu, " ").match(/[\p{L}\p{N}]+/gu) || []).length;
   return {
     slug, title: data.title.trim(), date: data.date, tags,
+    ...(data.category !== undefined ? { category: data.category.trim().normalize("NFC") } : {}),
     ...(data.series !== undefined ? { series: data.series.trim().normalize("NFC") } : {}),
     ...(data.seriesOrder !== undefined ? { seriesOrder: data.seriesOrder } : {}),
     excerpt: (data.description?.trim() || text).slice(0, 220),
@@ -151,15 +154,31 @@ function readConfig(raw) {
   if (config.comments !== undefined && (!config.comments || typeof config.comments !== "object" || Array.isArray(config.comments))) {
     throw new Error("blog.config.json comments must be an object.");
   }
+  if (config.columns !== undefined) {
+    if (!Array.isArray(config.columns)) throw new Error("blog.config.json columns must be a list.");
+    const seenColumns = new Set();
+    config.columns = config.columns.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.name !== "string" || !item.name.trim()) {
+        throw new Error("blog.config.json columns items must have a nonempty name.");
+      }
+      if (item.description !== undefined && typeof item.description !== "string") {
+        throw new Error("blog.config.json columns description must be text.");
+      }
+      const name = item.name.trim().normalize("NFC");
+      if (seenColumns.has(name)) throw new Error("blog.config.json columns contains duplicate name: " + name + ".");
+      seenColumns.add(name);
+      return { name, ...(item.description?.trim() ? { description: item.description.trim() } : {}) };
+    });
+  }
   return config;
 }
 
-function tagRoutesFor(tags) {
+function labelRoutesFor(labels, fallback = "topic") {
   // The digest keeps routes stable even for punctuation-only labels or labels differing only by case.
-  return Object.fromEntries(tags.map((tag) => {
-    let base = Array.from(basicSlug(tag)).slice(0, 60).join("") || "topic";
-    if (windowsReserved.test(base)) base = "topic-" + base;
-    return [tag, base + "-" + createHash("sha256").update(tag).digest("hex").slice(0, 10)];
+  return Object.fromEntries(labels.map((label) => {
+    let base = Array.from(basicSlug(label)).slice(0, 60).join("") || fallback;
+    if (windowsReserved.test(base)) base = fallback + "-" + base;
+    return [label, base + "-" + createHash("sha256").update(label).digest("hex").slice(0, 10)];
   }));
 }
 
@@ -179,7 +198,7 @@ function makeFeed(site) {
       "      <link>" + url + "</link>", '      <guid isPermaLink="true">' + url + "</guid>",
       "      <pubDate>" + new Date(post.date + "T00:00:00Z").toUTCString() + "</pubDate>",
       "      <description>" + escapeXml(post.excerpt) + "</description>",
-      ...post.tags.map((tag) => "      <category>" + escapeXml(tag) + "</category>"),
+      ...[...new Set([...(post.category ? [post.category] : []), ...post.tags])].map((tag) => "      <category>" + escapeXml(tag) + "</category>"),
       "    </item>"
     ].join("\n");
   });
@@ -223,15 +242,22 @@ export async function buildSite({ rootDir = projectDirectory, outputDir = join(r
     }
   }
   const tags = [...new Set(posts.flatMap((post) => post.tags))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  const site = { ...config, posts, aboutHtml, tagRoutes: tagRoutesFor(tags) };
+  const configuredColumnNames = (config.columns || []).map((item) => item.name);
+  const configuredColumnDesc = new Map((config.columns || []).map((item) => [item.name, item.description || ""]));
+  const extraColumnNames = [...new Set(posts.map((post) => post.category).filter((name) => name && !configuredColumnDesc.has(name)))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const columnNames = [...configuredColumnNames, ...extraColumnNames];
+  const columnRoutes = labelRoutesFor(columnNames, "column");
+  const site = { ...config, posts, aboutHtml, tagRoutes: labelRoutesFor(tags, "topic"), columnRoutes };
   const template = await readFile(join(rootDir, "index.html"), "utf8");
   const pages = [
     { path: "/", directory: "", title: site.name + " | " + site.tagline },
+    { path: "/columns/", directory: "columns", title: "专栏分类 | " + site.name },
     { path: "/archive/", directory: "archive", title: "文章归档 | " + site.name },
     { path: "/tags/", directory: "tags", title: "按主题浏览 | " + site.name },
     { path: "/search/", directory: "search", title: "搜索博客 | " + site.name },
     { path: "/about/", directory: "about", title: "关于 | " + site.name },
     ...posts.map((post) => ({ path: postUrl(post), directory: join("posts", post.slug), title: post.title + " | " + site.name, description: post.excerpt })),
+    ...columnNames.map((name) => ({ path: columnUrl(site.columnRoutes[name]), directory: join("columns", site.columnRoutes[name]), title: name + " | " + site.name, description: configuredColumnDesc.get(name) || site.description })),
     ...tags.map((tag) => ({ path: tagUrl(site.tagRoutes[tag]), directory: join("tags", site.tagRoutes[tag]), title: tag + " | " + site.name }))
   ];
   // Validate all input before removing the last generated site.

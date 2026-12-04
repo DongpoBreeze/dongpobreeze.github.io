@@ -2,12 +2,12 @@
 title: 从人工手动筛选到半自动工作台：一套 AI 求职工作流的设计与迭代（上）
 date: 2026-12-03
 slug: ai-job-workflow-part-1
+category: AI 应用
 series: AI 求职工作流的设计与迭代
 seriesOrder: 1
 description: 厌倦了每天在招聘软件里反复刷到重复岗位和“标题党”JD，我花了一个多月从零散脚本打磨出一套四模块半自动求职工作台。本文记录这套工作流从 0 到 1 的设计思路、给 AI 审核做减法的关键拐点，以及安全边界的取舍。
 draft: false
 tags:
-  - AI应用
   - 自动化
   - 效率实践
 ---
