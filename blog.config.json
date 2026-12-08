@@ -1,14 +1,14 @@
 {
   "name": "DongpoBreeze 的博客",
   "tagline": "记录所思所做。",
-  "description": "关注 AI 应用、自动化工作流与效率产品实践的个人博客。",
+  "description": "关注 AI 应用落地、产品思考与独立工具实践的个人博客。",
   "author": "DongpoBreeze",
   "profile": {
-    "bio": "关注 AI 应用、自动化工作流与效率产品实践，记录把想法做成可用工具的完整迭代。",
+    "bio": "关注 AI 应用落地、产品形态思考与效率工具实践，记录把想法做成可用产品的迭代过程。",
     "focus": [
       "AI 应用",
       "产品与商业",
-      "自动化"
+      "思考随笔"
     ],
     "github": "https://github.com/DongpoBreeze",
     "email": "nica500625@gmail.com"
