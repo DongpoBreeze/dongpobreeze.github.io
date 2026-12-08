@@ -1,5 +1,5 @@
 ---
-title: 做一个本地优先的 AI 健康记录 App：「有节」的设计与迭代（上）
+title: 一个 AI 健康记录 App：「有节」的设计与迭代（上）
 date: 2026-11-11
 slug: youjie-health-app-part-1
 category: AI 应用

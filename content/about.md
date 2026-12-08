@@ -12,7 +12,7 @@
 
 ## 在做与已公开的项目
 
-- **[日常有节（youjie-health）](https://github.com/DongpoBreeze/youjie-health)**：一款本地优先的日常健康记录 App，支持饮食拍照识别、力量训练与睡眠记录、自定义 AI 接口与全量数据导出。前半程的设计取舍见[《做一个本地优先的 AI 健康记录 App：「有节」的设计与迭代（上）》](/posts/youjie-health-app-part-1/)。
+- **[日常有节（youjie-health）](https://github.com/DongpoBreeze/youjie-health)**：一款本地优先的日常健康记录 App，支持饮食拍照识别、力量训练与睡眠记录、自定义 AI 接口与全量数据导出。前半程的设计取舍见[《一个 AI 健康记录 App：「有节」的设计与迭代（上）》](/posts/youjie-health-app-part-1/)。
 - **更多实践持续更新中**：后续会继续补充「有节」的迭代记录，以及其他 AI 工具与产品实践。
 
 ## 联系与交流
