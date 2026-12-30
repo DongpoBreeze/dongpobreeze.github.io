@@ -1,0 +1,35 @@
+{
+  "name": "DongpoBreeze 的博客",
+  "tagline": "记录所思所做。",
+  "description": "关注 AI 应用、产品与商业思考，记录实践项目、阶段复盘与日常观察的个人博客。",
+  "author": "DongpoBreeze",
+  "profile": {
+    "bio": "关注 AI 应用、产品与商业思考，记录动手做过的项目、阶段复盘与日常观察。",
+    "focus": [
+      "AI 应用",
+      "产品与商业",
+      "思考随笔"
+    ],
+    "github": "https://github.com/DongpoBreeze",
+    "email": "nica500625@gmail.com"
+  },
+  "columns": [
+    {
+      "name": "AI 应用",
+      "description": "动手搭建 AI 工作流、工具与应用系统的实战与迭代记录。"
+    },
+    {
+      "name": "产品与商业",
+      "description": "围绕 AI 产品形态、交付边界与商业化路径的拆解与判断。"
+    },
+    {
+      "name": "思考随笔",
+      "description": "个人方法论、阶段复盘与日常观察记录。"
+    }
+  ],
+  "comments": {
+    "provider": "twikoo",
+    "envId": "https://comment.ciyuantask.com",
+    "lang": "zh-CN"
+  }
+}
