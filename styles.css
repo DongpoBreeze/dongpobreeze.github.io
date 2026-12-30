@@ -295,7 +295,15 @@ svg {
   outline-offset: 3px;
 }
 .avatar-zoom-sm { border-radius: 50%; }
-.lightbox-avatar .lightbox-figure img {
+video[data-avatar-video] {
+  pointer-events: none;
+  object-fit: cover;
+}
+video[data-avatar-video]::-webkit-media-controls {
+  display: none !important;
+}
+.lightbox-avatar .lightbox-figure img,
+.lightbox-avatar .lightbox-figure video {
   width: min(78vw, 420px);
   height: min(78vw, 420px);
   object-fit: cover;
@@ -1566,7 +1574,8 @@ a.series-box-item:hover {
   align-items: center;
   gap: 12px;
 }
-.lightbox-figure img {
+.lightbox-figure img,
+.lightbox-figure video {
   max-width: 100%;
   max-height: calc(88vh - 44px);
   object-fit: contain;

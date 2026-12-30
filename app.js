@@ -178,6 +178,52 @@
     return allTags.find((tag) => tag.replace(/\s+/g, "").toLocaleLowerCase("zh-CN") === normalized) || null;
   };
 
+  const AVATAR_VIDEO = "/assets/avatar.mp4?v=2";
+  const AVATAR_POSTER = "/assets/avatar.jpg?v=2";
+  const prefersReducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const avatarMediaMarkup = (className, size, alt = "") => {
+    if (prefersReducedMotion()) {
+      return `<img class="${className}" src="${AVATAR_POSTER}" alt="${escapeHtml(alt)}" width="${size}" height="${size}" />`;
+    }
+    return `<video class="${className}" data-avatar-video src="${AVATAR_VIDEO}" poster="${AVATAR_POSTER}" autoplay loop muted playsinline preload="auto" disablepictureinpicture disableremoteplayback${alt ? ` aria-label="${escapeHtml(alt)}"` : ' aria-hidden="true"'} width="${size}" height="${size}"></video>`;
+  };
+
+  const swapVideoToPosterImg = (video) => {
+    if (!video || !video.isConnected || !video.parentNode) return;
+    const img = document.createElement("img");
+    img.className = video.className;
+    img.src = video.getAttribute("poster") || AVATAR_POSTER;
+    img.alt = video.getAttribute("aria-label") || "";
+    if (!img.alt) img.setAttribute("aria-hidden", "true");
+    if (video.hasAttribute("width")) img.width = Number(video.getAttribute("width"));
+    if (video.hasAttribute("height")) img.height = Number(video.getAttribute("height"));
+    video.replaceWith(img);
+  };
+
+  const activateAvatarVideos = (root = document) => {
+    for (const video of root.querySelectorAll("video[data-avatar-video]")) {
+      if (prefersReducedMotion()) {
+        swapVideoToPosterImg(video);
+        continue;
+      }
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      if (!video.dataset.avatarWired) {
+        video.dataset.avatarWired = "1";
+        video.addEventListener("error", () => swapVideoToPosterImg(video), { once: true });
+      }
+      const playPromise = video.play?.();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((error) => {
+          if (error?.name === "AbortError") return;
+          swapVideoToPosterImg(video);
+        });
+      }
+    }
+  };
+
   const profileCardMarkup = ({ isHome = false } = {}) => {
     const profile = data.profile || {};
     const bio = profile.bio || data.description;
@@ -200,8 +246,8 @@
     return `
       <section class="profile-card">
         <div class="profile-head">
-          <button class="avatar-zoom" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看头像" title="点击放大头像">
-            <img class="profile-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="72" height="72" />
+          <button class="avatar-zoom" type="button" data-zoom-src="${AVATAR_VIDEO}" data-zoom-poster="${AVATAR_POSTER}" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看头像" title="点击放大头像">
+            ${avatarMediaMarkup("profile-avatar", 76)}
           </button>
           <div class="profile-identity">
             <${nameTag} class="profile-name">${escapeHtml(data.author)}</${nameTag}>
@@ -479,20 +525,24 @@
     if (target?.isConnected) target.focus({ preventScroll: true });
   };
 
-  const openLightbox = (src, alt = "", { caption = alt, variant = "" } = {}) => {
+  const openLightbox = (src, alt = "", { caption = alt, variant = "", poster = "" } = {}) => {
     closeLightbox();
     lightboxReturnFocus = document.activeElement;
+    const isVideo = /\.mp4(?:$|[?#])/i.test(src) && !prefersReducedMotion();
+    const mediaHtml = isVideo
+      ? `<video data-avatar-video src="${escapeHtml(src)}"${poster ? ` poster="${escapeHtml(poster)}"` : ""} autoplay loop muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-label="${escapeHtml(alt)}"></video>`
+      : `<img src="${escapeHtml(/\.mp4(?:$|[?#])/i.test(src) ? (poster || AVATAR_POSTER) : src)}" alt="${escapeHtml(alt)}" />`;
     const modal = document.createElement("div");
     modal.className = `lightbox${variant ? ` lightbox-${variant}` : ""}`;
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
-    modal.setAttribute("aria-label", alt ? `图片预览：${alt}` : "图片预览");
+    modal.setAttribute("aria-label", alt ? `预览：${alt}` : "图片预览");
     modal.innerHTML = `
       <button class="lightbox-close" type="button" aria-label="关闭预览">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
       </button>
       <figure class="lightbox-figure">
-        <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />
+        ${mediaHtml}
         ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}
       </figure>`;
     modal.addEventListener("click", (event) => {
@@ -508,6 +558,7 @@
     document.body.appendChild(modal);
     document.body.style.overflow = "hidden";
     activeLightbox = modal;
+    if (isVideo) activateAvatarVideos(modal);
     modal.querySelector(".lightbox-close")?.focus();
   };
 
@@ -519,7 +570,11 @@
     const trigger = event.target.closest?.("[data-zoom-src]");
     if (!trigger) return;
     event.preventDefault();
-    openLightbox(trigger.dataset.zoomSrc, trigger.dataset.zoomAlt || "", { caption: data.author, variant: "avatar" });
+    openLightbox(trigger.dataset.zoomSrc, trigger.dataset.zoomAlt || "", {
+      caption: data.author,
+      variant: "avatar",
+      poster: trigger.dataset.zoomPoster || ""
+    });
   });
 
   function wireImageLightbox(container) {
@@ -1078,8 +1133,8 @@
     const bio = data.profile?.bio || data.description;
     return `
       <aside class="author-card" aria-label="关于作者">
-        <button class="avatar-zoom" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
-          <img class="author-card-avatar" src="/assets/avatar.jpg" alt="${escapeHtml(data.author)}" width="56" height="56" loading="lazy" />
+        <button class="avatar-zoom" type="button" data-zoom-src="${AVATAR_VIDEO}" data-zoom-poster="${AVATAR_POSTER}" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
+          ${avatarMediaMarkup("author-card-avatar", 56)}
         </button>
         <div class="author-card-body">
           <div class="author-card-kicker">作者</div>
@@ -1132,8 +1187,8 @@
               <h1>${escapeHtml(post.title)}</h1>
               ${post.excerpt ? `<p class="article-standfirst">${escapeHtml(post.excerpt)}</p>` : ""}
               <div class="article-byline">
-                <button class="avatar-zoom avatar-zoom-sm" type="button" data-zoom-src="/assets/avatar.jpg" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
-                  <img class="article-avatar" src="/assets/avatar.jpg" alt="" width="28" height="28" />
+                <button class="avatar-zoom avatar-zoom-sm" type="button" data-zoom-src="${AVATAR_VIDEO}" data-zoom-poster="${AVATAR_POSTER}" data-zoom-alt="${escapeHtml(data.author)} 的头像" aria-label="放大查看作者头像" title="点击放大头像">
+                  ${avatarMediaMarkup("article-avatar", 28)}
                 </button>
                 <span class="byline-author">${escapeHtml(data.author)}</span>
                 <span class="meta-sep" aria-hidden="true">·</span>
@@ -1376,6 +1431,7 @@
       renderNotFound();
     }
 
+    activateAvatarVideos(app);
     if (focusMain) document.getElementById("main").focus({ preventScroll: true });
   }
 
@@ -1474,5 +1530,9 @@
 
   const yearEl = document.getElementById("year");
   if (yearEl) yearEl.textContent = new Date().getFullYear();
+  activateAvatarVideos(document);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !prefersReducedMotion()) activateAvatarVideos(document);
+  });
   route(false);
 })();
